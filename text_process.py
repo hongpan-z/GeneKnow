@@ -1,0 +1,237 @@
+import re
+from bs4 import BeautifulSoup
+import lxml
+import csv
+
+
+def _basic_tokenize(text: str):
+    """
+    Lowercase + trim punctuation at word edges; keeps hyphens/apostrophes when inside a token.
+    Returns a list of tokens.
+    """
+    tokens = []
+    for t in text.split():
+        cleaned = re.sub(r"^\W+|\W+$", "", t).lower()
+        if cleaned:
+            tokens.append(cleaned)
+    return tokens
+
+
+def count_words(text: str):
+    return (len(_basic_tokenize(text)))
+
+
+def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title"), upper_limit=500, lower_limit=10):
+    soft_cap = 1.1
+    soup = BeautifulSoup(xml_text, "lxml-xml")
+    paragraphs = []
+
+    soup = BeautifulSoup(xml_text, "lxml-xml")
+    paragraphs = []
+    for tag in tags:
+        for element in soup.find_all(tag):
+            # Check if this element has any *descendant* that is ALSO in `tags`.
+            # If yes, then this element is a container (not a leaf); skip it.
+            has_paragraph_descendant = False
+            for child in element.find_all():
+                # skip self
+                if child is element:
+                    continue
+                if child.name in tags:
+                    has_paragraph_descendant = True
+                    break
+
+            if has_paragraph_descendant:
+                continue  # not a bottom-layer paragraph
+
+            # Otherwise, this element is a "leaf paragraph": extract its text
+            para = element.get_text(" ", strip=True)
+            if para:
+                paragraph_size = count_words(para)
+                if paragraph_size <= upper_limit and paragraph_size >= lower_limit:
+                    paragraphs.append(para)
+                elif paragraph_size > upper_limit:
+                    target_Nchunk = paragraph_size//upper_limit + 1
+                    target_chunk_size = paragraph_size//target_Nchunk
+                    max_chunk_size = int(target_chunk_size * soft_cap)
+                    paragraphs += _split_into_chunks(para, max_chunk_size)
+
+    return paragraphs
+
+
+def _split_into_sentences(text):
+    return [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if s.strip()]
+
+
+def _split_into_chunks(text: str, max_chunk_size: int):
+    chunks = []
+    sentences = _split_into_sentences(text)
+
+    # If there is any sentence longer than max_chunk_size, split them by words first.
+    oversized_sentences = []
+    for i, sen in enumerate(sentences):
+        sen_size = count_words(sen)
+        if sen_size > max_chunk_size:
+            oversized_sentences.append(i)
+            words = _basic_tokenize(sen)
+            for j in range(0, sen_size, max_chunk_size):
+                split_sen = " ".join(words[j:min(j+max_chunk_size, sen_size)])
+                chunks.append(split_sen)
+
+    sentences = [x for i, x in enumerate(
+        sentences) if i not in oversized_sentences]
+
+    # Find best chunks by concatenating sentences
+    while sentences:
+        chunk_size = 0
+        chunk_text = ""
+        for i, sen in enumerate(sentences):
+            chunk_size += count_words(sen)
+            if chunk_size > max_chunk_size:
+                sentences = sentences[i:]
+                chunks.append(chunk_text)
+                break
+            else:
+                if len(chunk_text) != 0:
+                    chunk_text = chunk_text + " " + sen
+                else:
+                    chunk_text = sen
+
+            if i == len(sentences)-1:
+                sentences = []
+                chunks.append(chunk_text)
+                break
+
+    return chunks
+
+
+def save_output_to_csv(dict_list, file_path):
+    """
+    Save a list of dictionaries to a CSV file with quoted entries.
+    Expects keys: Gene, Summary, PMID, Reference.
+    """
+    fieldnames = ["Gene", "Summary", "PMID", "Reference"]
+
+    with open(file_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(
+            f,
+            fieldnames=fieldnames,
+            delimiter=",",
+            quotechar='"',
+            quoting=csv.QUOTE_ALL  # ensures every entry is quoted
+        )
+        writer.writeheader()
+        writer.writerows(dict_list)
+
+
+def save_usage_to_csv(dict_list, file_path):
+    """
+    Save a list of dictionaries to a CSV file with quoted entries.
+    Expects keys: Gene, Summary, PMID, Reference.
+    """
+    fieldnames = ["total_queries", "input_tokens",
+                  "output_tokens", "total_tokens", "Gene"]
+
+    with open(file_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(
+            f,
+            fieldnames=fieldnames,
+            delimiter=",",
+            quotechar='"',
+            quoting=csv.QUOTE_ALL  # ensures every entry is quoted
+        )
+        writer.writeheader()
+        writer.writerows(dict_list)
+
+
+def multi_replace(text: str, mapping: dict) -> str:
+    '''
+    mapping is a dictionary with keys as targets and values as replacements
+    '''
+    # Longer first to avoid partial matches (e.g., replace "cell type" before "cell")
+    pattern = re.compile(
+        "|".join(map(re.escape, sorted(mapping, key=len, reverse=True))))
+    # Single pass; inserted text is NOT re-processed
+    return pattern.sub(lambda m: mapping[m.group(0)], text)
+
+
+def reformat_citation(citation: str) -> str:
+    c_indices = [int(i) for i in re.findall("\\[([0-9]+)\\]", citation)]
+
+    c_indices = list(set(c_indices))  # remove duplicates
+    c_indices.sort()  # sort list
+
+    c_elements = []
+    group_to_clear = []
+
+    def clear_group(group: list, c_elements: list):
+        '''
+        group: a list of consecutive integer
+        c_elements: a list of strings that are used for final citation (e.g. 1, 1-3)
+        '''
+        if len(group) == 1:
+            tmp = str(group[0])
+        if len(group) == 2:
+            tmp = str(group[0]) + "," + str(group[1])
+        if len(group) > 2:
+            tmp = str(group[0]) + "-" + str(group[-1])
+
+        return (c_elements.append(tmp))
+
+    for i in range(0, len(c_indices)):
+        if i == 0:
+            group_to_clear.append(c_indices[i])
+        if i > 0:
+            if c_indices[i] == c_indices[i-1] + 1:
+                group_to_clear.append(c_indices[i])
+            if c_indices[i] != c_indices[i-1] + 1:
+                clear_group(group_to_clear, c_elements)
+                group_to_clear = [c_indices[i]]
+        if i == len(c_indices) - 1:
+            # always clear the group at last element
+            clear_group(group_to_clear, c_elements)
+
+    return ("[" + ",".join(c_elements) + "]")
+
+
+def format_synopsis(synopsis: str, papers_to_cite: list):
+    # re-sort the citations
+    citation_indices = re.findall("\\[([0-9]+)\\]", synopsis)
+    citation_indices = [int(i) for i in citation_indices]
+
+    citation_indices
+    c_indices_by_occurrence = []
+    for i in citation_indices:
+        if i not in c_indices_by_occurrence:
+            c_indices_by_occurrence.append(i)
+
+    new_indices = list(range(1, len(c_indices_by_occurrence) + 1))
+
+    # map old indices to new indices
+    index_mapper = dict(zip(c_indices_by_occurrence, new_indices))
+    if c_indices_by_occurrence != new_indices:
+        string_mapper = {f'[{k}]': f'[{v}]' for k, v in index_mapper.items()}
+        synopsis = multi_replace(synopsis, string_mapper)
+
+    # reformat citation blocks
+    blocks_to_reformat = re.findall('(?:\\[[0-9]+\\]){2,}', synopsis)
+    if blocks_to_reformat:
+        blocks_reformatted = list(map(reformat_citation, blocks_to_reformat))
+        string_mapper = dict(zip(blocks_to_reformat, blocks_reformatted))
+        synopsis = multi_replace(synopsis, string_mapper)
+
+    # sort the papers
+    papers_sorted = [papers_to_cite[i-1] for i in list(index_mapper.keys())]
+
+    bibliography = ""
+    for i in range(len(papers_sorted)):
+        bibliography += "[" + str(i+1) + "] " + \
+            papers_sorted[i]["citation"] + "\n"
+
+    return ({"synopsis": synopsis, "bibliography": bibliography})
+
+
+if __name__ == "__main__":
+    xml_text = get_fulltext_from_europepmc("PMC11050689")
+
+    paras = extract_paragraphs_from_xml(xml_text, upper_limit=500)
