@@ -10,17 +10,9 @@ import Stemmer
 import re
 import numpy as np
 import pandas as pd
-from pubmed import *
-from text_process import *
-from check_gene_aliases import *
+from GeneKnow.text_process import *
+from GeneKnow.check_gene_aliases import *
 
-
-# Tokenize the corpus and only keep the ids (faster and saves memory)
-
-# Add a shingle filter(bi-grams/tri-grams) so the index contains a token like t cell.
-# Then query that token BM25 treats it as one term, giving strong discrimination.
-# Keep unigrams too for recall, but give the shingle field higher boost(as shown above with text.shingles).
-# Pick your favorite stemmer, and pass
 
 def custom_splitter(x, keyword_list_1: list, keyword_list_2: list, k2_suffix_allowed=True):
     x = x.lower()
@@ -130,7 +122,7 @@ def get_evidence_passages(xml_full_text: str, gene_names: list, celltype_names: 
 
 if __name__ == "__main__":
     # PMC11050689
-    xml_text = get_fulltext_from_europepmc("PMC7264322")
+    xml_text = get_fulltext_from_europepmc("PMC7264322")['xml_text']
 
     corpus = extract_paragraphs_from_xml(xml_text, upper_limit=500)
 

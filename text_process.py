@@ -4,6 +4,63 @@ import lxml
 import csv
 
 
+def read_in_gene_list(file_path):
+    g_list = []
+    try:
+        with open(file_path, 'r') as f:
+            lines = f.readlines()
+            for line in lines:
+                g_list.append(line.strip())
+    except FileNotFoundError:
+        print(f"Error: The file {file_path} was not found.")
+
+    return (g_list)
+
+
+def generate_query(g_primary_name, g_secondary_names, ct_all_names):
+    if len(g_secondary_names) == 0:
+        gene_query = "(" + g_primary_name + ")"
+    else:
+        g_all_names = [g_primary_name] + g_secondary_names
+        g_all_names = ["("+i+")" for i in g_all_names]
+        gene_query = "(" + " OR ".join(g_all_names) + ")"
+
+    if len(ct_all_names) == 1:
+        ct_query = "(" + ct_all_names[0] + ")"
+    else:
+        ct_all_names = ["("+i+")" for i in ct_all_names]
+        ct_query = "(" + " OR ".join(ct_all_names) + ")"
+
+    query_string = gene_query + " AND " + ct_query
+    return (query_string)
+
+
+def generate_prompt_insert(g_primary_name, g_secondary_names, ct_all_names):
+    if len(g_secondary_names) == 0:
+        g_insert = g_primary_name
+    else:
+        g_insert = g_primary_name + " (" + "aliases: " + \
+            ", ".join(g_secondary_names) + ")"
+
+    if len(ct_all_names) == 1:
+        ct_insert = ct_all_names[0]
+    else:
+        ct_insert = ct_all_names[0] + \
+            " (" + "aliases: " + ", ".join(ct_all_names[1:]) + ")"
+
+    return ({"g_insert": g_insert, "ct_insert": ct_insert})
+
+
+def clean_xml(text):
+    # Remove XML headers
+    clean = re.sub(r"<\?xml.*?\?>", "", text)
+    # Remove tags like <collection>, <document>, <passage>, <infon>, etc.
+    clean = re.sub(r"<[^>]+>", "", clean)
+    # Collapse multiple newlines
+    clean = re.sub(r"\n\s*\n", "\n\n", clean)
+    return clean.strip()
+
+
 def _basic_tokenize(text: str):
     """
     Lowercase + trim punctuation at word edges; keeps hyphens/apostrophes when inside a token.

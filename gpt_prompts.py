@@ -1,8 +1,5 @@
 from openai import OpenAI
-import os
-import json
-from pubmed import *
-from text_process import *
+from GeneKnow.text_process import *
 
 
 class GPTUsageTracker:
@@ -30,8 +27,8 @@ def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: 
     Ask GPT-5 to summarize the function of gene in cell type from a passage.
     If no function is revealed, return "no function revealed".
     """
-    gene = prompt_paramters["gene_string"]
-    cell_type = prompt_paramters["ct_string"]
+    gene = prompt_paramters["g_insert"]
+    cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     response = client.responses.create(
@@ -64,8 +61,8 @@ def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramt
     If all summaries are 'no function revealed', return 'no function revealed'.
     passages: an Series or List of passage summaries
     """
-    gene = prompt_paramters["gene_string"]
-    cell_type = prompt_paramters["ct_string"]
+    gene = prompt_paramters["g_insert"]
+    cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     if len(passage_summaries) == 0:
@@ -104,8 +101,8 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
     GPT can confirm, refine, or reject the summary.
     passages: an Series or List of valid passages
     """
-    gene = prompt_paramters["gene_string"]
-    cell_type = prompt_paramters["ct_string"]
+    gene = prompt_paramters["g_insert"]
+    cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     # 1. Extract claims from summary
@@ -284,8 +281,8 @@ def generate_synopsis(claim_dict, tracker: GPTUsageTracker, prompt_paramters: di
     Merge claims, generate synopsis, add citations
     '''
 
-    gene = prompt_paramters["gene_string"]
-    cell_type = prompt_paramters["ct_string"]
+    gene = prompt_paramters["g_insert"]
+    cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     context_string = ""
