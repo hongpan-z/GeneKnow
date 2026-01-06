@@ -1,5 +1,7 @@
 from openai import OpenAI
 from GeneKnow.text_process import *
+import json
+import jsonschema
 
 
 class GPTUsageTracker:
@@ -24,7 +26,7 @@ class GPTUsageTracker:
 
 def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: dict, model="gpt-5-mini"):
     """
-    Ask GPT-5 to summarize the function of gene in cell type from a passage.
+    Ask GPT-5 to summarize the facts that involve both gene and cell_type only based on a given passage.
     If no function is revealed, return "no function revealed".
     """
     gene = prompt_paramters["g_insert"]
@@ -37,9 +39,16 @@ def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: 
                 "content": "You are a concise academic assistant. You summarize ONLY from the provided context. Do not add facts or world knowledge. Use plain English, avoid speculation."},
                {"role": "developer",
                 "content": f"""
-                Instructions:
-                - If the passage explicitly describes a function or role of {gene} in {cell_type}, summarize it in 1–2 sentences.
-                - If no functional relationship was described, respond only with: no function revealed
+Instructions:
+- Summarize ONLY claims that explicitly involve BOTH {gene} and {cell_type}, in <100 words.
+- Every summary sentence MUST mention BOTH {gene} and {cell_type} (no vague “is expressed” without “in {cell_type}”).
+- Prioritize HIGH-LEVEL statements and specific relationship first (e.g., “key regulator,” “specifies,” “required for,” “drives {cell_type} identity/specification”).
+- Prefer causal/mechanistic language ONLY when the passage provides evidence (e.g., knockout/knockdown/overexpression, inhibition, rescue, necessity/sufficiency). Use verbs like “specifies,” “is required for,” “drives,” “promotes,” “represses,” “maintains,” “mediates,” or “regulates.”
+- If the passage is observational only (expression, correlation, co-localization), use observational language: “{gene} is (specifically) expressed/enriched in {cell_type}” or “correlates with {cell_type} state.”
+- Preserve key context and conditions stated in the passage (do not omit), for example: developmental stage (e.g., “during development”), disease/injury state, adult vs embryonic, species, tissue/region, and experimental context.
+- Interpret the text literally, and do not add, assume or generalize beyond the passage. (e.g. do not add context or conditions that were not explicitly mentioned in the original text.)
+- Output plain text only.
+- If methods/figure legend only, or no {gene}-{cell_type} relationship: no function revealed
                 """},
                {"role": "user",
                 "content": [
@@ -57,7 +66,7 @@ def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: 
 
 def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramters: dict, model="gpt-5-mini"):
     """
-    Combine multiple summaries into a final concise summary.
+    Combine multiple summaries into a final summary.
     If all summaries are 'no function revealed', return 'no function revealed'.
     passages: an Series or List of passage summaries
     """
@@ -75,10 +84,15 @@ def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramt
                {"role": "developer",
                 "content": f"""
                 Instructions:
-                - Merge provided summaries split by '-' into a single concise summary (1-3 sentences).
+                - Merge provided summaries split by '-' into a single summary (<150 words).
+                - Preserve as much original information as possible from the input summaries.
+                - Interpret the text literally, and do not add, assume or generalize beyond the passage. (e.g. do not add context or conditions that were not explicitly mentioned in the original text.)
+                - Do NOT “fill in” missing details (e.g., species, tissue, timing, direction, methods) unless they are explicitly stated in at least one input summary.
+                - Keep explicit conditions and contexts (e.g., “during development,” “after injury,” “in adult,” tissue/region, model/assay) whenever mentioned.
                 - if only one summary is provided, return it as orginal.
                 - Avoid repetition.
-                - Focus only on the function of {gene} in {cell_type}.
+                - Focus only on the claims such as biological function that invovles both {gene} and {cell_type}.
+                - Only return the final summary as plain text
                 """},
                {"role": "user",
                 "content": [
@@ -105,6 +119,20 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
     cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
+    output_schema = {
+        "title": "ClaimsObject",
+        "type": "array",
+        "items": {
+            "type": "object",
+            "required": ["id", "claim"],
+            "additionalProperties": False,
+            "properties": {
+                "id": {"type": "integer"},
+                "claim": {"type": "string"}
+            }
+        }
+    }
+
     # 1. Extract claims from summary
     print("Extracting claims from summary")
     n_attempts = 2
@@ -120,19 +148,33 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
                     "content": "You are a claim extractor. Produce atomic, checkable claims that (1) preserve the original meaning, (2) add no external info, (3) avoid redundancy/overlap, and (4) collectively cover the entire source."},
                    {"role": "developer",
                     "content": f"""
-                            Instructions:
-                            - Goal: Extract atomic, checkable claims that exactly reflect the source—no external facts, inference, or speculation.
-                            - Fidelity: Preserve hedging/negation/conditions, entity names/aliases as written, and any numbers, units, directions, or temporal cues.
-                            - Coverage: Use the fewest non-overlapping claims needed to fully cover the text; split compound statements; avoid redundancy.
-                            - Neutral phrasing: State each claim plainly and factually, maintaining the source’s tone and certainty level.
-                            - Return the extracted claims numbered claims, such as:
-                                1. This is claim 1.
-                                2. This is claim 2.
-                                3. This is claim 3.
+Instructions:
+- Goal: Extract atomic, checkable claims that exactly reflect the source—no external facts, inference, or speculation.
+- Fidelity: Preserve hedging/negation/conditions, entity names/aliases as written, and any numbers, units, directions, or temporal cues.
+- Coverage: Use the fewest non-overlapping claims needed to fully cover the text; split compound statements; avoid redundancy.
+- Neutral phrasing: State each claim plainly and factually, maintaining the source’s tone and certainty level.
+- Return the extracted claims with sequential ids in a JSON array, example:
+[
+        {{
+            "id" : 1,
+            "claim" : "claim1"
+        }},
+        {{
+            "id" : 2,
+            "claim" : "claim2"
+        }},
+        {{
+            "id" : 3,
+            "claim" : "claim3"
+        }}
+]
+
+- Retrun the following blank JSON array, if no claims was extracted or the source text is blank:
+[]
                                 """},
                    {"role": "user",
                     "content": [
-                        {"type": "input_text", "text": "Extract the checkable claims from the following summary"
+                        {"type": "input_text", "text": "Extract checkable claims from the following summary"
                          },
                         {"type": "input_text", "text":
                          "Summary to extract: " + target_summary},
@@ -141,19 +183,16 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
         )
 
         tracker.update(response.usage)
-        claims = response.output_text.split("\n")
+        structured_claims = json.loads(response.output_text)
 
-        # check the format of output text
-        format_check_result = [
-            True if re.search("^[0-9]+\\.\\s*\\S+", c) else False for c in claims]
-        if all(format_check_result) == False:
+        # check the format of output text, try again if failed
+        try:
+            jsonschema.validate(instance=structured_claims,
+                                schema=output_schema)
+        except jsonschema.exceptions.ValidationError:
             continue
-        else:
-            success_flag = True
-            for c in claims:
-                match = re.search("^([0-9]+)\\.\\s*(.+)", c)
-                claims_dict[int(match.group(1))] = match.group(2).rstrip()
-            break
+
+        success_flag = True
 
     if success_flag == False:
         print("Failed to extract claims")

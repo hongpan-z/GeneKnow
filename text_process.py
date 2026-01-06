@@ -78,7 +78,7 @@ def count_words(text: str):
     return (len(_basic_tokenize(text)))
 
 
-def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title"), upper_limit=500, lower_limit=10):
+def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title"), upper_limit=500, lower_limit=20):
     soft_cap = 1.1
     soup = BeautifulSoup(xml_text, "lxml-xml")
     paragraphs = []
@@ -87,6 +87,9 @@ def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title")
     paragraphs = []
     for tag in tags:
         for element in soup.find_all(tag):
+            # skip this element if it is inside any < fig > container
+            if element.find_parent("fig") is not None:
+                continue
             # Check if this element has any *descendant* that is ALSO in `tags`.
             # If yes, then this element is a container (not a leaf); skip it.
             has_paragraph_descendant = False

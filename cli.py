@@ -19,6 +19,7 @@ def main():
         ct_all_names = args.constraint
         output_dir = args.output
         g_species = args.species
+        auto_gene_alias = args.auto_alias
         celltype_suffix_allowed = args.suffix_allowed
 
         # read in gene list
@@ -28,7 +29,6 @@ def main():
         # fast review 2/3, deep review 3/5
         max_papers_to_review = 5
         max_passages_to_review = 3
-        auto_gene_alias = True
         model_used = "gpt-5-mini"
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(output_dir/"synopses", exist_ok=True)
@@ -131,17 +131,18 @@ def main():
                 if len(valid_indices) == 0:
                     continue
 
+                # generate article summary
                 print(f"Generating summary for PMID {paper["pmid"]}")
                 article_summary = summarize_article(
                     passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, model=model_used)
 
                 # verify article summaries
-                veri_output = verify_article_summary(
+                veri_return = verify_article_summary(
                     article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, model=model_used)
 
                 verified_article_summaries[paper["pmid"]
-                                           ] = veri_output["verified_summary"]
-                verified_claims[paper["pmid"]] = veri_output["claims"]
+                                           ] = veri_return["verified_summary"]
+                verified_claims[paper["pmid"]] = veri_return["claims"]
                 passage_df_list[i] = passage_df
 
             # get verified cliams
@@ -209,12 +210,15 @@ def main():
         return 0
 
     def run_inspect_mode(args: argparse.Namespace):
+        args = argparse.Namespace(gene_list=Path("/project/zanglab_project/hz9fq/RAG_project/input/test.txt"), constraint=[
+            "astrocyte", "astrocytic"], output=Path("/sfs/gpfs/tardis/project/zanglab_project/hz9fq/RAG_project/output/test/"), species="human", auto_alias=False, suffix_allowed=True, pmid="41271638", pmcid=None)
         print("inspect mode:", args)
 
         g_list_path = args.gene_list
         ct_all_names = args.constraint
         output_dir = args.output
         g_species = args.species
+        auto_gene_alias = args.auto_alias
         celltype_suffix_allowed = args.suffix_allowed
         target_pmid = args.pmid
         target_pmcid = args.pmcid
@@ -227,7 +231,6 @@ def main():
         # optional parameters
         # fast review 3, deep review 5
         max_passages_to_review = 3
-        auto_gene_alias = True
         model_used = "gpt-5-mini"
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(output_dir/"evidence_passages", exist_ok=True)
@@ -337,15 +340,16 @@ def main():
                 token_usage_list.append(usage_dict)
                 continue
 
+            # generate article summary
             print(f"Generating summary for {g_primary_name}")
             article_summary = summarize_article(
                 passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, model=model_used)
 
             # verify article summaries
-            veri_output = verify_article_summary(
+            veri_return = verify_article_summary(
                 article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, model=model_used)
 
-            if len(veri_output["claims"]) == 0:
+            if len(veri_return["claims"]) == 0:
                 report_dict["Note"] += "No function revealed."
                 report_dict_list.append(report_dict)
                 usage_dict = tracker.report()
@@ -353,7 +357,7 @@ def main():
                 token_usage_list.append(usage_dict)
                 continue
             else:
-                report_dict["Summary"] = veri_output["verified_summary"]
+                report_dict["Summary"] = veri_return["verified_summary"]
 
             # save evidence passages
             passage_df.to_csv(output_dir / "evidence_passages" /
@@ -412,12 +416,19 @@ def main():
             help='species for gene aliases matching'
         )
         p_discover.add_argument(
-            "-nsf", "--suffix_not_allowed",
+            "-E", "--exact-gene-name",
+            action="store_false",
+            dest="auto_alias",
+            help='Match exact gene name, BAN automatic aliases matching.'
+        )
+        p_discover.add_argument(
+            "-N", "--suffix-not-allowed",
             action="store_false",
             dest="suffix_allowed",
             help='DO NOT consider potential suffix for the constraint field (e.g. plural forms) if set'
         )
-        p_discover.set_defaults(func=run_discover_mode, suffix_allowed=True)
+        p_discover.set_defaults(func=run_discover_mode,
+                                auto_alias=True, suffix_allowed=True)
 
         # --- subcommand: inspect ---
         p_inspect = subparsers.add_parser(
@@ -443,22 +454,29 @@ def main():
             help='species for gene aliases matching'
         )
         p_inspect.add_argument(
-            "-pmid", "--pmid",
+            "-E", "--exact-gene-name",
+            action="store_false",
+            dest="auto_alias",
+            help='Match exact gene name, BAN automatic aliases matching.'
+        )
+        p_inspect.add_argument(
+            "--pmid",
             type=str,
             help='PMID for paper to inspect'
         )
         p_inspect.add_argument(
-            "-pmcid", "--pmcid",
+            "--pmcid",
             type=str,
             help='PMCID for paper to inspect'
         )
         p_inspect.add_argument(
-            "-nsf", "--suffix_not_allowed",
+            "-N", "--suffix-not-allowed",
             action="store_false",
             dest="suffix_allowed",
             help='DO NOT consider potential suffix for the constraint field (e.g. plural forms) if set'
         )
-        p_inspect.set_defaults(func=run_inspect_mode, suffix_allowed=True)
+        p_inspect.set_defaults(func=run_inspect_mode,
+                               auto_alias=True, suffix_allowed=True)
 
         return parser
 
