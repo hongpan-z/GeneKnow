@@ -1,4 +1,5 @@
 import time
+import requests
 
 
 def search_pubmed(query, max_results=20):

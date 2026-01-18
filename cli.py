@@ -3,7 +3,9 @@ from GeneKnow.check_gene_aliases import *
 from GeneKnow.retriever import *
 from GeneKnow.text_process import *
 from GeneKnow.api.europepmc import search_europepmc, get_metadata_from_europepmc, format_apa_from_europepmc, get_fulltext_from_europepmc
+from GeneKnow.api.pubmed import search_pubmed
 from GeneKnow.discover import retrive_passages_from_papers
+import time
 import pandas as pd
 import argparse
 from openai import OpenAI
@@ -12,23 +14,30 @@ import os
 
 
 def main():
+    SEARCH_DISPATCH = {
+        "pubmed": search_pubmed,
+        "europepmc": search_europepmc,
+    }
+
     def run_discover_mode(args: argparse.Namespace):
+        # args = argparse.Namespace(gene_list=Path("/project/zanglab_project/hz9fq/RAG_project/input/test.txt"), constraint=[
+        #     "astrocyte", "astrocytic"], output=Path("/sfs/gpfs/tardis/project/zanglab_project/hz9fq/RAG_project/output/test/"), species="human", auto_alias=False, suffix_allowed=True)
         print("discover mode:", args)
 
         g_list_path = args.gene_list
         ct_all_names = args.constraint
         output_dir = args.output
         g_species = args.species
+        max_papers_to_review = args.max_papers
+        max_passages_to_review = args.max_passages
         auto_gene_alias = args.auto_alias
         celltype_suffix_allowed = args.suffix_allowed
+        search_fun = SEARCH_DISPATCH[args.search_engine]
 
         # read in gene list
         g_list = read_in_gene_list(g_list_path)
 
         # optional parameters
-        # fast review 2/3, deep review 3/5
-        max_papers_to_review = 5
-        max_passages_to_review = 3
         model_used = "gpt-5-mini"
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(output_dir/"synopses", exist_ok=True)
@@ -39,6 +48,9 @@ def main():
         error_genes = []
         report_dict_list = []
         token_usage_list = []
+
+        # initiate time variable
+        t1 = 0
 
         for g_primary_name in g_list:
             # find gene aliases
@@ -74,21 +86,28 @@ def main():
                                 "ct_insert": inserts["ct_insert"],
                                 "client": client1}
 
-            # frist-step retrieval: retrieve relevant papers
+            # make sure there's a time gap between two retrievals
+            time_gap = time.time() - t1
+            if time_gap < 1:
+                time.sleep(time_gap)
+
+            # first-step retrieval: retrieve relevant papers
             try:
                 # search for papers
-                pubmed_res = search_europepmc(
+                pubmed_res = search_fun(
                     query=query_string, max_results=20)
             except Exception as e:
+                t1 = time.time()
                 print(f"Gene {g_primary_name} search error: {e}")
                 error_genes.append(g_primary_name)
-
                 report_dict["Note"] += "Error when search for papers\n"
                 report_dict_list.append(report_dict)
                 usage_dict = tracker.report()
                 usage_dict["Gene"] = g_primary_name
                 token_usage_list.append(usage_dict)
                 continue
+
+            t1 = time.time()
 
             # Only keep papers with PMCID
             pubmed_res = [
@@ -112,7 +131,6 @@ def main():
             # Generate passage summaries and article summaries
             verified_article_summaries = {
                 paper["pmid"]: "" for paper in papers_to_review}
-            verified_claims = {paper["pmid"]: "" for paper in papers_to_review}
 
             for i, paper in enumerate(papers_to_review):
                 passage_df = passage_df_list[i]
@@ -137,17 +155,12 @@ def main():
                     passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, model=model_used)
 
                 # verify article summaries
-                veri_return = verify_article_summary(
+                veri_summary = verify_article_summary(
                     article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, model=model_used)
 
                 verified_article_summaries[paper["pmid"]
-                                           ] = veri_return["verified_summary"]
-                verified_claims[paper["pmid"]] = veri_return["claims"]
+                                           ] = veri_summary
                 passage_df_list[i] = passage_df
-
-            # get verified cliams
-            claims_to_cite = {key: verified_claims[key] for key in verified_claims if len(
-                verified_claims[key]) > 0}
 
             # construct citations
             for paper in papers_to_review:
@@ -158,14 +171,12 @@ def main():
                     paper["citation"] = f"PMID: {paper["pmid"]}"
 
             # Compose synopsis
-            if len(claims_to_cite) > 0:
-                synopsis = generate_synopsis(
-                    claims_to_cite, tracker, prompt_paramters, model=model_used)
+            synopsis = generate_synopsis(
+                verified_article_summaries, tracker, prompt_paramters, model=model_used)
 
-                papers_to_cite = [i for i in papers_to_review if i["pmid"]
-                                  in list(claims_to_cite.keys())]
+            if len(synopsis) > 0:
+                synopsis_out = format_synopsis(synopsis, papers_to_review)
 
-                synopsis_out = format_synopsis(synopsis, papers_to_cite)
                 synopsis_text_integrated = synopsis_out["synopsis"] + \
                     "\n\n" + synopsis_out['bibliography']
 
@@ -210,14 +221,15 @@ def main():
         return 0
 
     def run_inspect_mode(args: argparse.Namespace):
-        args = argparse.Namespace(gene_list=Path("/project/zanglab_project/hz9fq/RAG_project/input/test.txt"), constraint=[
-            "astrocyte", "astrocytic"], output=Path("/sfs/gpfs/tardis/project/zanglab_project/hz9fq/RAG_project/output/test/"), species="human", auto_alias=False, suffix_allowed=True, pmid="41271638", pmcid=None)
+        # args = argparse.Namespace(gene_list=Path("/project/zanglab_project/hz9fq/RAG_project/input/test.txt"), constraint=[
+        #     "astrocyte", "astrocytic"], output=Path("/sfs/gpfs/tardis/project/zanglab_project/hz9fq/RAG_project/output/test/"), species="human", auto_alias=False, suffix_allowed=True, pmid="41271638", pmcid=None)
         print("inspect mode:", args)
 
         g_list_path = args.gene_list
         ct_all_names = args.constraint
         output_dir = args.output
         g_species = args.species
+        max_passages_to_review = args.max_passages
         auto_gene_alias = args.auto_alias
         celltype_suffix_allowed = args.suffix_allowed
         target_pmid = args.pmid
@@ -229,8 +241,6 @@ def main():
             exit()
 
         # optional parameters
-        # fast review 3, deep review 5
-        max_passages_to_review = 3
         model_used = "gpt-5-mini"
         os.makedirs(output_dir, exist_ok=True)
         os.makedirs(output_dir/"evidence_passages", exist_ok=True)
@@ -346,10 +356,10 @@ def main():
                 passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, model=model_used)
 
             # verify article summaries
-            veri_return = verify_article_summary(
+            veri_summary = verify_article_summary(
                 article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, model=model_used)
 
-            if len(veri_return["claims"]) == 0:
+            if veri_summary == "":
                 report_dict["Note"] += "No function revealed."
                 report_dict_list.append(report_dict)
                 usage_dict = tracker.report()
@@ -357,7 +367,7 @@ def main():
                 token_usage_list.append(usage_dict)
                 continue
             else:
-                report_dict["Summary"] = veri_return["verified_summary"]
+                report_dict["Summary"] = veri_summary
 
             # save evidence passages
             passage_df.to_csv(output_dir / "evidence_passages" /
@@ -397,7 +407,7 @@ def main():
             "discover", help="Automatically search papers through PUBMED"
         )
         p_discover.add_argument(
-            "-g", "--gene_list", type=Path,
+            "-g", "--gene-list", type=Path,
             help="Path of a input gene list"
         )
         p_discover.add_argument(
@@ -414,6 +424,24 @@ def main():
             type=str,
             default="human",
             help='species for gene aliases matching'
+        )
+        p_discover.add_argument(
+            "--max-papers",
+            type=int,
+            default=3,
+            help='Max number of papers to review'
+        )
+        p_discover.add_argument(
+            "--max-passages",
+            type=int,
+            default=3,
+            help='Max number of passages (paragraphs) to review per passage'
+        )
+        p_discover.add_argument(
+            "--search-engine",
+            default="pubmed",
+            choices=SEARCH_DISPATCH.keys(),
+            help="Search engine to use"
         )
         p_discover.add_argument(
             "-E", "--exact-gene-name",
@@ -435,7 +463,7 @@ def main():
             "inspect", help="Inspect a specific paper using PMID"
         )
         p_inspect.add_argument(
-            "-g", "--gene_list", type=Path,
+            "-g", "--gene-list", type=Path,
             help="Path of a input gene list"
         )
         p_inspect.add_argument(
@@ -452,6 +480,12 @@ def main():
             type=str,
             default="human",
             help='species for gene aliases matching'
+        )
+        p_inspect.add_argument(
+            "--max-passages",
+            type=int,
+            default=3,
+            help='Max number of passages (paragraphs) to review per passage'
         )
         p_inspect.add_argument(
             "-E", "--exact-gene-name",

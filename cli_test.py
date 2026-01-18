@@ -149,10 +149,10 @@ def main():
                 passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, model=model_used)
 
             # verify article summaries
-            veri_return = verify_article_summary(
+            veri_summary = verify_article_summary(
                 article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, model=model_used)
 
-            if len(veri_return["claims"]) == 0:
+            if veri_summary == "":
                 report_dict["Note"] += "No function revealed."
                 report_dict_list.append(report_dict)
                 usage_dict = tracker.report()
@@ -160,7 +160,7 @@ def main():
                 token_usage_list.append(usage_dict)
                 continue
             else:
-                report_dict["Summary"] = veri_return["verified_summary"]
+                report_dict["Summary"] = veri_summary
 
             # save evidence passages
             passage_df.to_csv(output_dir / "evidence_passages" /

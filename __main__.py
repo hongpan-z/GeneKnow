@@ -1,4 +1,4 @@
 # GeneKnow/__main__.py
-from GeneKnow.cli_test import main
+from GeneKnow.cli import main
 
 raise SystemExit(main())
