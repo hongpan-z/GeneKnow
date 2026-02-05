@@ -1,10 +1,12 @@
 import requests
 from typing import Iterable, Optional, Dict, Any, List
+import asyncio
 
 BASE = "https://api.ncbi.nlm.nih.gov/datasets/v2"
 
 
-def get_gene_metadata_by_symbol(
+async def get_gene_metadata_by_symbol(
+    ncbi_lock,
     symbols: Iterable[str],
     taxon: str = "human",            # you can also use NCBI taxid like "9606"
     api_key: Optional[str] = None,
@@ -26,7 +28,16 @@ def get_gene_metadata_by_symbol(
         # You can also send it as a header: headers["api-key"] = api_key
         params["api_key"] = api_key
 
-    r = requests.get(url, headers=headers, params=params, timeout=timeout)
+    async with ncbi_lock:
+        try:
+            r = requests.get(url, headers=headers,
+                             params=params, timeout=timeout)
+            await asyncio.sleep(0.1)
+        except Exception as e:
+            print(
+                f"error occurred when search {symbol_str} aliases from NCBI Gene, skip alias expansion: {e}")
+            await asyncio.sleep(0.1)
+            return (None)
     # Helpful error raise with API message
     try:
         r.raise_for_status()
@@ -100,9 +111,10 @@ def flatten_basic_fields(report_json: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 # species: you can also use NCBI taxid like "9606"
-def get_gene_aliases(query_gene: str, species: str = "human") -> List[str]:
-    data = get_gene_metadata_by_symbol(
-        [query_gene], taxon=species, api_key=None)  # test example: IL21
+async def get_gene_aliases(ncbi_lock, query_gene: str, species: str = "human") -> List[str]:
+    # test example: IL21
+    data = await get_gene_metadata_by_symbol(
+        ncbi_lock, [query_gene], taxon=species, api_key=None)
 
     # Extract alias
     rows = flatten_basic_fields(data)

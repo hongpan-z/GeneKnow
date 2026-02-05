@@ -10,9 +10,13 @@ def read_in_gene_list(file_path):
         with open(file_path, 'r') as f:
             lines = f.readlines()
             for line in lines:
-                g_list.append(line.strip())
+                stripped = line.strip()
+                if stripped:
+                    g_list.append(stripped)
     except FileNotFoundError:
         print(f"Error: The file {file_path} was not found.")
+
+    g_list = list(set(g_list))
 
     return (g_list)
 
@@ -259,7 +263,6 @@ def format_synopsis(synopsis: str, papers_to_cite: list):
     citation_indices = re.findall("\\[([0-9]+)\\]", synopsis)
     citation_indices = [int(i) for i in citation_indices]
 
-    citation_indices
     c_indices_by_occurrence = []
     for i in citation_indices:
         if i not in c_indices_by_occurrence:
@@ -288,10 +291,11 @@ def format_synopsis(synopsis: str, papers_to_cite: list):
         bibliography += "[" + str(i+1) + "] " + \
             papers_sorted[i]["citation"] + "\n"
 
-    return ({"synopsis": synopsis, "bibliography": bibliography})
+    # Extract PMIDs in the same order as bibliography
+    pmids = [paper["pmid"] for paper in papers_sorted]
+
+    return ({"synopsis": synopsis, "bibliography": bibliography, "pmids": pmids})
 
 
 if __name__ == "__main__":
-    xml_text = get_fulltext_from_europepmc("PMC11050689")
-
-    paras = extract_paragraphs_from_xml(xml_text, upper_limit=500)
+    pass

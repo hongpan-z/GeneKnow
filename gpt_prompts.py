@@ -1,8 +1,10 @@
-from openai import OpenAI
+from openai import OpenAI, AsyncOpenAI
 from GeneKnow.text_process import *
 import json
 import jsonschema
 from typing import Any, Iterable, Mapping, Tuple
+import asyncio
+import pandas as pd
 
 
 class GPTUsageTracker:
@@ -48,7 +50,7 @@ def has_sequential_ids(items: Iterable[Mapping[str, Any]]) -> Tuple[bool, str]:
     return True
 
 
-def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: dict, model="gpt-5-mini"):
+async def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
     """
     Ask GPT-5 to summarize the facts that involve both gene and cell_type only based on a given passage.
     If no function is revealed, return "no function revealed".
@@ -57,12 +59,13 @@ def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: 
     cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
-    response = client.responses.create(
-        model=model,
-        input=[{"role": "system",
-                "content": "You are a concise academic assistant. You summarize ONLY from the provided context. Do not add facts or world knowledge. Use plain English, avoid speculation."},
-               {"role": "developer",
-                "content": f"""
+    async with semaphore:
+        response = await client.responses.create(
+            model=model,
+            input=[{"role": "system",
+                    "content": "You are a concise academic assistant. You summarize ONLY from the provided context. Do not add facts or world knowledge. Use plain English, avoid speculation."},
+                   {"role": "developer",
+                    "content": f"""
 Instructions:
 - Summarize ONLY claims that explicitly involve BOTH {gene} and {cell_type}, in <100 words.
 - Prioritize HIGH-LEVEL statements and specific relationship first (e.g., “key regulator,” “specifies,” “required for,” “drives {cell_type} identity/specification”).
@@ -72,22 +75,23 @@ Instructions:
 - Interpret the text literally, and do not add, assume or generalize beyond the passage. (e.g. do not add context or conditions that were not explicitly mentioned in the original text.)
 - Output plain text only.
 - If methods/figure legend only, or no {gene}-{cell_type} relationship, respond: no function revealed
-                """},
-               {"role": "user",
-                "content": [
-                    {"type": "input_text", "text": f"Read the following passage and determine if it describes a function of {gene} in {cell_type}."
-                     },
-                    {"type": "input_text", "text": passage}
-                ]
-                }]
-    )
+                    """},
+                   {"role": "user",
+                    "content": [
+                        {"type": "input_text", "text": f"Read the following passage and determine if it describes a function of {gene} in {cell_type}."
+                         },
+                        {"type": "input_text", "text": passage}
+                    ]
+                    }]
+        )
 
-    tracker.update(response.usage)
-    # print(response.model_dump_json(indent=2))
+    async with tracker_lock:
+        tracker.update(response.usage)
+
     return response.output_text
 
 
-def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramters: dict, model="gpt-5-mini"):
+async def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
     """
     Combine multiple summaries into a final summary.
     If all summaries are 'no function revealed', return 'no function revealed'.
@@ -99,40 +103,44 @@ def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramt
 
     if len(passage_summaries) == 0:
         return "no function revealed"
+    if len(passage_summaries) == 1:
+        return passage_summaries.iloc[0]
 
-    response = client.responses.create(
-        model=model,
-        input=[{"role": "system",
-                "content": "You are a concise academic assistant. You summarize ONLY from the provided context. Do not add facts or world knowledge. Use plain English, avoid speculation."},
-               {"role": "developer",
-                "content": f"""
-                Instructions:
-                - Merge provided summaries split by '-' into a single summary (<150 words).
-                - Preserve as much original information as possible from the input summaries.
-                - Interpret the text literally, and do not add, assume or generalize beyond the passage. (e.g. do not add context or conditions that were not explicitly mentioned in the original text.)
-                - Do NOT “fill in” missing details (e.g., species, tissue, timing, direction, methods) unless they are explicitly stated in at least one input summary.
-                - Keep explicit conditions and contexts (e.g., “during development,” “after injury,” “in adult,” tissue/region, model/assay) whenever mentioned.
-                - if only one summary is provided, return it as orginal.
-                - Avoid repetition.
-                - Focus only on the claims such as biological function that invovles both {gene} and {cell_type}.
-                - Only return the final summary as plain text
-                """},
-               {"role": "user",
-                "content": [
-                    {"type": "input_text", "text": f"Merge the following summaries together into a single summary"
-                     },
-                    {"type": "input_text", "text":
-                        chr(10).join("- " + s for s in passage_summaries)}
-                ]
-                }]
-    )
+    async with semaphore:
+        response = await client.responses.create(
+            model=model,
+            input=[{"role": "system",
+                    "content": "You are a concise academic assistant. You summarize ONLY from the provided context. Do not add facts or world knowledge. Use plain English, avoid speculation."},
+                   {"role": "developer",
+                    "content": f"""
+    Instructions:
+    - Merge provided summaries split by '-' into a single summary (<150 words).
+    - Preserve as much original information as possible from the input summaries.
+    - Interpret the text literally, and do not add, assume or generalize beyond the passage. (e.g. do not add context or conditions that were not explicitly mentioned in the original text.)
+    - Do NOT “fill in” missing details (e.g., species, tissue, timing, direction, methods) unless they are explicitly stated in at least one input summary.
+    - Keep explicit conditions and contexts (e.g., “during development,” “after injury,” “in adult,” tissue/region, model/assay) whenever mentioned.
+    - if only one summary is provided, return it as orginal.
+    - Avoid repetition.
+    - Focus only on the claims such as biological function that invovles both {gene} and {cell_type}.
+    - Only return the final summary as plain text
+                    """},
+                   {"role": "user",
+                    "content": [
+                        {"type": "input_text", "text": f"Merge the following summaries together into a single summary"
+                         },
+                        {"type": "input_text", "text":
+                            chr(10).join("- " + s for s in passage_summaries)}
+                    ]
+                    }]
+        )
 
-    tracker.update(response.usage)
+    async with tracker_lock:
+        tracker.update(response.usage)
     # print(response.model_dump_json(indent=2))
     return response.output_text
 
 
-def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, prompt_paramters: dict, model="gpt-5-mini"):
+async def verify_article_summary(target_summary, passages: pd.core.series.Series, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
     gene = prompt_paramters["g_insert"]
     cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
@@ -159,12 +167,13 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
 
     while n_attempts:
         n_attempts -= 1
-        response = client.responses.create(
-            model=model,
-            input=[{"role": "system",
-                    "content": "You are a claim extractor. Produce atomic, checkable claims that (1) preserve the original meaning, (2) add no external info, (3) avoid redundancy/overlap, and (4) collectively cover the entire source."},
-                   {"role": "developer",
-                    "content": f"""
+        async with semaphore:
+            response = await client.responses.create(
+                model=model,
+                input=[{"role": "system",
+                        "content": "You are a claim extractor. Produce atomic, checkable claims that (1) preserve the original meaning, (2) add no external info, (3) avoid redundancy/overlap, and (4) collectively cover the entire source."},
+                       {"role": "developer",
+                        "content": f"""
     Instructions:
     - Goal: Extract atomic, checkable claims that exactly reflect the source—no external facts, inference, or speculation.
     - Fidelity: Preserve hedging/negation/conditions, entity names/aliases as written, and any numbers, units, directions, or temporal cues. Avoid ambiguity regarding the subject being referred to (e.g. In "These genes induce...", the genes are unclear).
@@ -187,18 +196,19 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
     ]
     - Retrun the following blank JSON array, if no claims was extracted or the source text is blank:
     []
-                                """},
-                   {"role": "user",
-                    "content": [
-                        {"type": "input_text", "text": "Extract checkable claims from the following summary"
-                         },
-                        {"type": "input_text", "text":
-                         "Summary to extract: " + target_summary},
-                    ]
-                    }]
-        )
+                                    """},
+                       {"role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "Extract checkable claims from the following summary"
+                             },
+                            {"type": "input_text", "text":
+                             "Summary to extract: " + target_summary},
+                        ]
+                        }]
+            )
 
-        tracker.update(response.usage)
+        async with tracker_lock:
+            tracker.update(response.usage)
         claims = json.loads(response.output_text)
 
         # check the format of output text, try again if failed
@@ -213,13 +223,12 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
             continue
 
         success_flag = True
+        break
 
     if success_flag == False:
         print("Failed to extract claims")
 
     # 2. Go through each passage, identify the claims supported by each
-    veri_report_dict = dict()  # keys: passage id (position index)
-
     veri_schema = {
         "title": "VeriObject",
         "type": "array",
@@ -236,19 +245,20 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
         }
     }
 
-    for idx, psg in enumerate(passages):
-        print("Verifying valid passage " + str(idx+1))
+    async def verify_claims_by_the_passage(passage: str, semaphore):
+        print("Verifying valid passage: " + passage[0:30] + "...")
         n_attempts = 2
         success_flag = False
 
         while n_attempts:
             n_attempts -= 1
-            response = client.responses.create(
-                model=model,
-                input=[{"role": "system",
-                        "content": "You are acdemic fact checker. You verify the authenticity and accuracy of claims based on the given evidence passage. Do not add facts or world knowledge that are not mentioned by the evidence passage"},
-                       {"role": "developer",
-                        "content": f"""
+            async with semaphore:
+                response = await client.responses.create(
+                    model=model,
+                    input=[{"role": "system",
+                            "content": "You are acdemic fact checker. You verify the authenticity and accuracy of claims based on the given evidence passage. Do not add facts or world knowledge that are not mentioned by the evidence passage"},
+                           {"role": "developer",
+                            "content": f"""
     Instructions:
     - You will receive an evidence passage between <passage> and </passage>
     - You will receive a JSON format claim list between <JSON> and </JSON>
@@ -284,21 +294,22 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
     ]
     - Retrun the following blank JSON array, if no claims was extracted or the source text is blank:
     []
-                                """},
-                       {"role": "user",
-                        "content": [
-                            {"type": "input_text", "text": "Identify the claims supported by the evidence passage"
-                             },
-                            {"type": "input_text", "text":
-                             "<JSON>\n" + json.dumps(claims) + "\n</JSON>"},
-                            {"type": "input_text", "text":
-                             "<passage>\n" + psg + "\n</passage>"}
-                        ]
-                        }]
-            )
+                                    """},
+                           {"role": "user",
+                            "content": [
+                                {"type": "input_text", "text": "Identify the claims supported by the evidence passage"
+                                 },
+                                {"type": "input_text", "text":
+                                 "<JSON>\n" + json.dumps(claims) + "\n</JSON>"},
+                                {"type": "input_text", "text":
+                                 "<passage>\n" + passage + "\n</passage>"}
+                            ]
+                            }]
+                )
 
             veri_report = json.loads(response.output_text)
-            tracker.update(response.usage)
+            async with tracker_lock:
+                tracker.update(response.usage)
 
             # check the format of output text, try again if failed
             try:
@@ -307,18 +318,25 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
             except jsonschema.exceptions.ValidationError:
                 continue
             # check if the ids are integer and seqeuntial
-            if not has_sequential_ids(claims):
+            if not has_sequential_ids(veri_report):
                 continue
             # check if report length matches claim length
             if len(claims) != len(veri_report):
                 continue
-            veri_report_dict[idx] = veri_report
 
             success_flag = True
+            break
 
-        if success_flag == False:
-            print(f"Failed verifying claims using passage {str(idx+1)}")
-            print(f"Failed verification report: {response.output_text}")
+        if success_flag == True:
+            return veri_report
+        else:
+            return f"Verification Failed: {response.output_text}"
+
+    veri_report_list = await asyncio.gather(*(verify_claims_by_the_passage(i, semaphore) for i in passages), return_exceptions=True)
+    verify_claims_by_the_passage
+
+    if any(isinstance(vr, str) for vr in veri_report_list):
+        return "Verification Failed"
 
     # classify claims
     delete_cids = []
@@ -327,10 +345,10 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
 
     # cid: claim id, start from 1
     for cid in range(1, len(claims)+1):
-        modify_flag = any(veri_report_dict[k][cid-1]["cmt"] !=
-                          '' for k in veri_report_dict.keys())
-        delete_flag = all(veri_report_dict[k][cid-1]["support"] ==
-                          'no' for k in veri_report_dict.keys())
+        modify_flag = any(vr[cid-1]["cmt"] !=
+                          '' for vr in veri_report_list)
+        delete_flag = all(vr[cid-1]["support"] ==
+                          'no' for vr in veri_report_list)
         if modify_flag:
             modify_cids.append(cid)
         elif delete_flag:
@@ -346,7 +364,7 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
     # 3. delete unsupported claims
     if len(delete_cids) == len(claims):
         print("No supported claims after verification")
-        return ({"claims": [], "verified_summary": "no function revealed"})
+        return ("no function revealed")
     if len(delete_cids) == 0:
         print("No halluciated claims to delete")
         summary_ed1 = target_summary
@@ -354,33 +372,35 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
         print("Removing unsupported claims...")
         delete_claims = ""
         for i in delete_cids:
-            delete_claims += f"- {claims[i-1]["claim"]}\n"
+            delete_claims += f"- {claims[i-1]['claim']}\n"
 
-        response = client.responses.create(
-            model=model,
-            input=[{"role": "system",
-                    "content": "You are a concise academic assistant. You edit a given text based on instructions. Use plain English, avoid speculation. Do not add facts or world knowledge."},
-                   {"role": "developer",
-                    "content": f"""
-                                Instructions:
+        async with semaphore:
+            response = await client.responses.create(
+                model=model,
+                input=[{"role": "system",
+                        "content": "You are a concise academic assistant. You edit a given text based on instructions. Use plain English, avoid speculation. Do not add facts or world knowledge."},
+                       {"role": "developer",
+                        "content": f"""
+    Instructions:
     - Delete the listed claims between <claims> and </claims> from the given text between <text> and </text>.
     - Maintain the fluency and clarity in the writing, bridge gaps with brief transitions if necessary.
     - Only return edited text in plain text. Do not add any comments or section titles.
     - If no claims are provided, maintain the orignal text.
-                                """},
-                   {"role": "user",
-                    "content": [
-                        {"type": "input_text",
-                         "text": "Edit a given text to remove specific claims."},
-                        {"type": "input_text", "text":
-                         "<text>\n" + target_summary + "\n</text>"},
-                        {"type": "input_text", "text":
-                         "<claims>\n" + delete_claims + "\n</claims>"}
-                    ]
-                    }]
-        )
+                                    """},
+                       {"role": "user",
+                        "content": [
+                            {"type": "input_text",
+                             "text": "Edit a given text to remove specific claims."},
+                            {"type": "input_text", "text":
+                             "<text>\n" + target_summary + "\n</text>"},
+                            {"type": "input_text", "text":
+                             "<claims>\n" + delete_claims + "\n</claims>"}
+                        ]
+                        }]
+            )
 
-        tracker.update(response.usage)
+        async with tracker_lock:
+            tracker.update(response.usage)
         summary_ed1 = response.output_text
 
     # 4.modify claims
@@ -393,137 +413,67 @@ def verify_article_summary(target_summary, passages, tracker: GPTUsageTracker, p
         for i in modify_cids:
             old = claims[i-1]["claim"]
             # concatenate all the new claims across different passages together
-            new = '\n'.join(veri_report_dict[k][i-1]["new"]
-                            for k in veri_report_dict.keys() if veri_report_dict[k][i-1]["new"] != "")
+            new = '\n'.join(vr[i-1]["new"]
+                            for vr in veri_report_list if vr[i-1]["new"] != "")
             modify_list.append({"old": old, "new": new})
 
-        response = client.responses.create(
-            model=model,
-            input=[{"role": "system",
-                    "content": "You are a concise academic assistant. You edit a given text based on instructions. Use plain English, avoid speculation. Do not add facts or world knowledge that are not mentioned by the reference table."},
-                   {"role": "developer",
-                    "content": f"""
-Instructions:
-- A TEXT block between and <text> and </text>, this is the document to edit.
-- A JSON array of dictionaries in this template: [{{"old": "old claim", "new": "new claims" }}, ...], this is your reference table.
-- For each dictionary entry, find the old claim in the text, replace it with the new claim.
-- In the case that two or more new claims sparated by "\n" mapped to ONE old claim:
-    - Merge these new claims into one if it does not cause ambiguity or deviate from the original meaning of each new claim.
-    - Keep all the new claims if they are not mergable. (e.g. claims about different tissues/conditions/stages)
-- Maintain the fluency and clarity in the writing, bridge gaps with brief transitions if necessary.
-- Only return edited text in plain text. Do not add any comments or section titles.
-- If no claims are provided, maintain the orignal text.
-                                """},
-                   {"role": "user",
-                    "content": [
-                        {"type": "input_text",
-                         "text": "Edit a given text to replace a list of claims with a list of new claims."},
-                        {"type": "input_text", "text":
-                         "<text>\n" + summary_ed1 + "\n</text>"},
-                        {"type": "input_text", "text":
-                         "<JSON>\n" + json.dumps(modify_list) + "\n</JSON>"}
-                    ]
-                    }]
-        )
+        async with semaphore:
+            response = await client.responses.create(
+                model=model,
+                input=[{"role": "system",
+                        "content": "You are a concise academic assistant. You edit a given text based on instructions. Use plain English, avoid speculation. Do not add facts or world knowledge that are not mentioned by the reference table."},
+                       {"role": "developer",
+                        "content": f"""
+    Instructions:
+    - A TEXT block between and <text> and </text>, this is the document to edit.
+    - A JSON array of dictionaries in this template: [{{"old": "old claim", "new": "new claims" }}, ...], this is your reference table.
+    - For each dictionary entry, find the old claim in the text, replace it with the new claim.
+    - In the case that two or more new claims sparated by "\n" mapped to ONE old claim:
+        - Merge these new claims into one if it does not cause ambiguity or deviate from the original meaning of each new claim.
+        - Keep all the new claims if they are not mergable. (e.g. claims about different tissues/conditions/stages)
+    - Maintain the fluency and clarity in the writing, bridge gaps with brief transitions if necessary.
+    - Only return edited text in plain text. Do not add any comments or section titles.
+    - If no claims are provided, maintain the orignal text.
+                                    """},
+                       {"role": "user",
+                        "content": [
+                            {"type": "input_text",
+                             "text": "Edit a given text to replace a list of claims with a list of new claims."},
+                            {"type": "input_text", "text":
+                             "<text>\n" + summary_ed1 + "\n</text>"},
+                            {"type": "input_text", "text":
+                             "<JSON>\n" + json.dumps(modify_list) + "\n</JSON>"}
+                        ]
+                        }]
+            )
 
-        tracker.update(response.usage)
+        async with tracker_lock:
+            tracker.update(response.usage)
         summary_ed2 = response.output_text
 
-        return (summary_ed2)
+    return (summary_ed2)
 
 
-def generate_synopsis_from_claims(claim_dict, tracker: GPTUsageTracker, prompt_paramters: dict, model="gpt-5-mini"):
+async def generate_synopsis(summaries: list, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
     '''
     Generate synopsis based on multiple article summaries and add citations
-    Merge claims, generate synopsis, add citations
+    input summaries: [{{"id": <pmid>, "summary": <str>}},...]
     '''
-
     gene = prompt_paramters["g_insert"]
     cell_type = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
-    context_string = ""
-    for index, key in enumerate(claim_dict):
-        claim_list = claim_dict[key]
-        claim_list = ["- " + claim for claim in claim_list]
+    # rebuild index from 1 to n
+    for i, d in enumerate(summaries, start=1):
+        d["id"] = i
 
-        claim_list_string = f"Claim {index + 1}:\n"
-        claim_list_string += "\n".join(claim_list)
-        claim_list_string += "\n"
-
-        context_string += claim_list_string
-
-    print(f"Generating synopsis about {gene} in {cell_type}")
-    n_attempts = 2
-    success_flag = False
-
-    while n_attempts:
-        n_attempts -= 1
-
-        response = client.responses.create(
+    async with semaphore:
+        response = await client.responses.create(
             model=model,
             input=[{"role": "system",
-                    "content": "You are a concise academic assistant. You write a single-paragraph synopsis based on instructions. Use plain English, avoid speculation."},
+                    "content": f"You are given multiple article summaries about the same topic: the functional relationship between {gene} and {cell_type}. Merge them into ONE coherent synopsis written as a single paragraph (no bullet points). Do not add facts or world knowledge. Use plain English, avoid speculation."},
                    {"role": "developer",
                     "content": f"""
-Instructions:
-- Merge the claim lists into a non-redundent claim list. Similar claims from different lists are merged into one. Unique claims from different lists are kept as they are.
-- Compose a synopsis about {gene} function in {cell_type} based on the non-redundent claim list. Keep statements general (mechanisms/pathways/effects at the cell-type level). Ignore claims about fine-grained or conditional details (e.g., specific subtypes of the cell type, assay setups, doses, timepoints, rare contexts).
-- Synopsis is one paragraph with high readability. No title, no more than 150 words. Bridge gaps with brief transitions if necessary.
-- Do not add outside knowledge or speculate; rewrite only what is supported by the claims.
-- Before the period punctuation of each synopsis sentence, cite the ids of the claim lists that support it (example: "TBX21 is a master regulator of T cells [1]."). Use square bracket in-text citation (e.g. [1], [2]). When multiple claim lists are cited, place them side by side (e.g. [1][2][3]). Use only valid indices.
-- Only output the synopsis. Do not output the non-redundent claim list.
-                                """},
-                   {"role": "user",
-                    "content": [
-                        {"type": "input_text",
-                            "text": f"Compose a synopsis about {gene} function in {cell_type} based by merging multiple claim lists"},
-                        {"type": "input_text", "text":
-                         "Claim lists: " + context_string}
-                    ]
-                    }]
-        )
-
-        tracker.update(response.usage)
-        synopsis = response.output_text
-
-        # check the format of output text
-        citation_indices = re.findall("\\[([0-9]+)\\]", synopsis)
-        citation_indices = [int(i) for i in citation_indices]
-        # maximum citation number should <= claim_dict len
-        if (max(citation_indices) > len(claim_dict)):
-            continue
-        else:
-            success_flag = True
-            return (synopsis)
-
-    if success_flag == False:
-        print("Synopsis generation failed")
-        return ("")
-
-
-def generate_synopsis(summaries, tracker: GPTUsageTracker, prompt_paramters: dict, model="gpt-5-mini"):
-    '''
-    Generate synopsis based on multiple article summaries and add citations
-    input summaries: {pmid:summary,...}
-    '''
-
-    gene = prompt_paramters["g_insert"]
-    cell_type = prompt_paramters["ct_insert"]
-    client = prompt_paramters["client"]
-
-    n_summaries = len(summaries)
-    pmids = list(summaries.keys())
-
-    input_summaries = [{"id": i, "summary": summaries[pmids[i-1]]}
-                       for i in range(1, n_summaries+1)]
-
-    response = client.responses.create(
-        model=model,
-        input=[{"role": "system",
-                "content": f"You are given multiple article summaries about the same topic: the functional relationship between {gene} and {cell_type}. Merge them into ONE coherent synopsis written as a single paragraph (no bullet points). Do not add facts or world knowledge. Use plain English, avoid speculation."},
-               {"role": "developer",
-                "content": f"""
 Input:
 A JSON format summary list between <JSON> and </JSON>, input template: [{{"id": <int>, "summary": <str>}},...]
 Instructions:
@@ -535,16 +485,90 @@ Instructions:
 - Keep the final synopsis shorter than 200 words.
 - Output ONLY the synopsis paragraph.
 - If NO valid summaries were provided, only respond with an empty string.
-                                """},
-               {"role": "user",
-                "content": [
+                                    """},
+                   {"role": "user",
+                    "content": [
                         {"type": "input_text",
                          "text": "Merge the provided aritcle summaries into a synopsis paragraph following given instructions."},
                         {"type": "input_text", "text":
-                         "<JSON>\n" + json.dumps(input_summaries) + "\n</JSON>"}
-                ]
-                }]
-    )
+                         "<JSON>\n" + json.dumps(summaries) + "\n</JSON>"}
+                    ]
+                    }]
+        )
 
-    tracker.update(response.usage)
+    async with tracker_lock:
+        tracker.update(response.usage)
+
     return (response.output_text)
+
+
+# async def generate_synopsis_from_claims(claim_dict, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
+#     '''
+#     Generate synopsis based on multiple article summaries and add citations
+#     Merge claims, generate synopsis, add citations
+#     '''
+
+#     gene = prompt_paramters["g_insert"]
+#     cell_type = prompt_paramters["ct_insert"]
+#     client = prompt_paramters["client"]
+
+#     context_string = ""
+#     for index, key in enumerate(claim_dict):
+#         claim_list = claim_dict[key]
+#         claim_list = ["- " + claim for claim in claim_list]
+
+#         claim_list_string = f"Claim {index + 1}:\n"
+#         claim_list_string += "\n".join(claim_list)
+#         claim_list_string += "\n"
+
+#         context_string += claim_list_string
+
+#     print(f"Generating synopsis about {gene} in {cell_type}")
+#     n_attempts = 2
+#     success_flag = False
+
+#     while n_attempts:
+#         n_attempts -= 1
+
+#         response = client.responses.create(
+#             model=model,
+#             input=[{"role": "system",
+#                     "content": "You are a concise academic assistant. You write a single-paragraph synopsis based on instructions. Use plain English, avoid speculation."},
+#                    {"role": "developer",
+#                     "content": f"""
+# Instructions:
+# - Merge the claim lists into a non-redundent claim list. Similar claims from different lists are merged into one. Unique claims from different lists are kept as they are.
+# - Compose a synopsis about {gene} function in {cell_type} based on the non-redundent claim list. Keep statements general (mechanisms/pathways/effects at the cell-type level). Ignore claims about fine-grained or conditional details (e.g., specific subtypes of the cell type, assay setups, doses, timepoints, rare contexts).
+# - Synopsis is one paragraph with high readability. No title, no more than 150 words. Bridge gaps with brief transitions if necessary.
+# - Do not add outside knowledge or speculate; rewrite only what is supported by the claims.
+# - Before the period punctuation of each synopsis sentence, cite the ids of the claim lists that support it (example: "TBX21 is a master regulator of T cells [1]."). Use square bracket in-text citation (e.g. [1], [2]). When multiple claim lists are cited, place them side by side (e.g. [1][2][3]). Use only valid indices.
+# - Only output the synopsis. Do not output the non-redundent claim list.
+#                                 """},
+#                    {"role": "user",
+#                     "content": [
+#                         {"type": "input_text",
+#                             "text": f"Compose a synopsis about {gene} function in {cell_type} based by merging multiple claim lists"},
+#                         {"type": "input_text", "text":
+#                          "Claim lists: " + context_string}
+#                     ]
+#                     }]
+#         )
+
+#         tracker.update(response.usage)
+#         synopsis = response.output_text
+
+#         # check the format of output text
+#         citation_indices = re.findall("\\[([0-9]+)\\]", synopsis)
+#         citation_indices = [int(i) for i in citation_indices]
+#         # maximum citation number should <= claim_dict len
+#         if (max(citation_indices) > len(claim_dict)):
+#             continue
+#         else:
+#             success_flag = True
+#             break
+
+#     if success_flag == True:
+#         return (synopsis)
+#     else:
+#         print("Synopsis generation failed")
+#         return ("")

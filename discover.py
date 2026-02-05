@@ -2,7 +2,7 @@ from GeneKnow.api.europepmc import get_fulltext_from_europepmc
 from GeneKnow.retriever import get_evidence_passages
 
 
-def retrive_passages_from_papers(paper_list: list, max_papers: int, max_passages: int, g_names: list, ct_names: list, celltype_suffix_allowed=True):
+async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_passages: int, g_names: list, ct_names: list, europepmc_lock, celltype_suffix_allowed=True):
     """
     For each paper in the a paper list, retrieve {max_passages} number of evidence passages.
     """
@@ -18,7 +18,7 @@ def retrive_passages_from_papers(paper_list: list, max_papers: int, max_passages
                 f"Already retrieved {max_papers} full text papers")
             break
 
-        full_text_return = get_fulltext_from_europepmc(paper['pmcid'])
+        full_text_return = await get_fulltext_from_europepmc(paper['pmcid'], europepmc_lock)
         if full_text_return["note"] != "":
             print(note)
             note += full_text_return["note"]
@@ -41,9 +41,9 @@ def retrive_passages_from_papers(paper_list: list, max_papers: int, max_passages
             papers_to_review.append(paper)
             passage_df_list.append(passage_df)
             print(
-                f"Retrieved evidence from paper {n_paper_reviewed} for {g_names[0]}: PMID {paper["pmid"]}")
+                f"Retrieved evidence from paper {n_paper_reviewed} for {g_names[0]}: PMID {paper['pmid']}")
         else:
             print(
-                f"No relevant evidence can be retrieved from paper {paper["pmid"]} for {g_names[0]}")
+                f"No relevant evidence can be retrieved from paper {paper['pmid']} for {g_names[0]}")
 
     return ({"papers_to_review": papers_to_review, "passage_df_list": passage_df_list, "note": note})

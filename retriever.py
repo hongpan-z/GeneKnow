@@ -1,56 +1,151 @@
-# To do
-# 1. use Stemmer
-# 2. tokenize a fixed phrase (identify cell types)
-# 3. decide what bm25 variant to use
-# 4. how to get a comprehensive score for both gene and cell type
+"""
+BM25-based passage retrieval module for GeneKnow.
+
+This module implements a two-step retrieval system using BM25 scoring
+to identify relevant passages containing both gene and cell type mentions.
+"""
+
+import re
+from typing import List, Tuple, Optional
 
 import bm25s
 from bm25s.tokenization import Tokenizer
 import Stemmer
-import re
 import numpy as np
 import pandas as pd
-from GeneKnow.text_process import *
-from GeneKnow.check_gene_aliases import *
+
+from GeneKnow.text_process import extract_paragraphs_from_xml
 
 
-def custom_splitter(x, keyword_list_1: list, keyword_list_2: list, k2_suffix_allowed=True):
-    x = x.lower()
-    keyword_list_1 = [item.lower() for item in keyword_list_1]
-    keyword_list_2 = [item.lower() for item in keyword_list_2]
+# Constants for token replacement
+GENE_TOKEN = "__gene_token__"
+CELLTYPE_TOKEN = "__celltype_token__"
 
-    # sort by word len from long to short to avoid partial match
-    keyword_list_1.sort(key=len, reverse=True)
-    keyword_list_2.sort(key=len, reverse=True)
 
-    # allow letters after cell names, e.g. tregs
-    # allow hypens before or after cell names, e.g. treg-specific, car-t-cell
-    if k2_suffix_allowed == True:
+def custom_splitter(
+    text: str,
+    keyword_list_1: List[str],
+    keyword_list_2: List[str],
+    k2_suffix_allowed: bool = True
+) -> List[str]:
+    """
+    Tokenize text while replacing gene and cell type keywords with special tokens.
+
+    This function performs case-insensitive matching and replaces matched keywords
+    with GENE_TOKEN or CELLTYPE_TOKEN before tokenizing. Longer keywords are matched
+    first to avoid partial matches (e.g., "T cell" before "cell").
+
+    Args:
+        text: Input text to tokenize.
+        keyword_list_1: List of gene name keywords (replaced with GENE_TOKEN).
+        keyword_list_2: List of cell type keywords (replaced with CELLTYPE_TOKEN).
+        k2_suffix_allowed: If True, allows word suffixes after cell type names
+            (e.g., "Tregs" matches "Treg"). If False, requires exact matches.
+
+    Returns:
+        List of tokens with gene/cell type keywords replaced by special tokens.
+
+    Example:
+        >>> custom_splitter(
+        ...     "FOXP3 is expressed in Tregs",
+        ...     ["FOXP3"],
+        ...     ["Treg", "regulatory T cell"],
+        ...     k2_suffix_allowed=True
+        ... )
+        ['__gene_token__', 'is', 'expressed', 'in', '__celltype_token__']
+    """
+    if not isinstance(text, str):
+        raise TypeError(f"Expected text to be str, got {type(text).__name__}")
+
+    if not text.strip():
+        return []
+
+    # Normalize to lowercase
+    text = text.lower()
+    keyword_list_1 = [item.lower() for item in keyword_list_1 if item]
+    keyword_list_2 = [item.lower() for item in keyword_list_2 if item]
+
+    # Sort by length (longest first) to avoid partial matches
+    # Use sorted() to avoid mutating input lists
+    keyword_list_1 = sorted(keyword_list_1, key=len, reverse=True)
+    keyword_list_2 = sorted(keyword_list_2, key=len, reverse=True)
+
+    # Replace cell type keywords with special token
+    # When k2_suffix_allowed, match keyword followed by any word characters
+    if k2_suffix_allowed:
         for kw in keyword_list_2:
-            x = re.sub(
-                f'(?u)\\b{kw}\\w*\\b', "__celltype_token__", x)
+            if kw:  # Skip empty strings
+                text = re.sub(
+                    rf'(?u)\b{re.escape(kw)}\w*\b', CELLTYPE_TOKEN, text)
     else:
         for kw in keyword_list_2:
-            x = re.sub(
-                f'(?u)\\b{kw}\\b', "__celltype_token__", x)
+            if kw:  # Skip empty strings
+                text = re.sub(rf'(?u)\b{re.escape(kw)}\b',
+                              CELLTYPE_TOKEN, text)
 
-    # strict match gene names
+    # Replace gene keywords with special token (always strict matching)
     for kw in keyword_list_1:
-        x = re.sub(
-            f'(?u)\\b{kw}\\b', "__gene_token__", x)
+        if kw:  # Skip empty strings
+            text = re.sub(rf'(?u)\b{re.escape(kw)}\b', GENE_TOKEN, text)
 
-    pattern = '(?u)\\b\\w\\w+\\b'
-    split_string = re.findall(pattern, x)
+    # Extract word tokens (2+ characters)
+    pattern = r'(?u)\b\w\w+\b'
+    tokens = re.findall(pattern, text)
 
-    return (split_string)
+    return tokens
 
 
-# Create a tokenizer based on query
-def create_tokenizer(gene_aliases: list, celltype_aliases: list, stemmer_use, celltype_suffix_allowed=True):
-    def splitter(txt):  # wrapper
-        return custom_splitter(txt, keyword_list_1=gene_aliases, keyword_list_2=celltype_aliases, k2_suffix_allowed=celltype_suffix_allowed)
+def create_tokenizer(
+    gene_aliases: List[str],
+    celltype_aliases: List[str],
+    stemmer_use: Optional[Stemmer.Stemmer],
+    celltype_suffix_allowed: bool = True
+) -> Tokenizer:
+    """
+    Create a custom BM25 tokenizer for gene and cell type passage retrieval.
 
-    # Create a tokenizer
+    The tokenizer replaces gene and cell type keywords with special tokens
+    before applying stemming, enabling BM25 scoring on these semantic tokens.
+
+    Args:
+        gene_aliases: List of gene name variations to match.
+        celltype_aliases: List of cell type name variations to match.
+        stemmer_use: Stemmer instance (e.g., from Stemmer.Stemmer("english"))
+            or None for no stemming.
+        celltype_suffix_allowed: Whether to allow suffixes after cell type names
+            (e.g., "Tregs" matches "Treg").
+
+    Returns:
+        Configured bm25s Tokenizer instance.
+
+    Raises:
+        ValueError: If gene_aliases or celltype_aliases are not lists.
+
+    Example:
+        >>> stemmer = Stemmer.Stemmer("english")
+        >>> tokenizer = create_tokenizer(
+        ...     gene_aliases=["FOXP3"],
+        ...     celltype_aliases=["Treg"],
+        ...     stemmer_use=stemmer
+        ... )
+    """
+    # Validate inputs
+    if not isinstance(gene_aliases, (list, tuple)):
+        raise ValueError(
+            f"gene_aliases must be a list, got {type(gene_aliases).__name__}")
+    if not isinstance(celltype_aliases, (list, tuple)):
+        raise ValueError(
+            f"celltype_aliases must be a list, got {type(celltype_aliases).__name__}")
+
+    def splitter(txt: str) -> List[str]:
+        """Wrapper function for custom_splitter with fixed parameters."""
+        return custom_splitter(
+            txt,
+            keyword_list_1=list(gene_aliases),
+            keyword_list_2=list(celltype_aliases),
+            k2_suffix_allowed=celltype_suffix_allowed
+        )
+
     tokenizer = Tokenizer(
         stemmer=stemmer_use,
         splitter=splitter
@@ -59,136 +154,261 @@ def create_tokenizer(gene_aliases: list, celltype_aliases: list, stemmer_use, ce
     return tokenizer
 
 
-# evaluate relevance score for each paragraph
-def get_joint_scores(corpus: list, gene_names: list, celltype_names: list, celltype_suffix_allowed=True):
+def get_joint_scores(
+    corpus: List[str],
+    gene_names: List[str],
+    celltype_names: List[str],
+    celltype_suffix_allowed: bool = True
+) -> np.ndarray:
+    """
+    Calculate joint BM25 relevance scores for passages containing both gene and cell type.
+
+    This function computes a joint score by:
+    1. Tokenizing the corpus with gene/cell type keywords replaced by special tokens
+    2. Computing BM25 scores for gene token presence
+    3. Computing BM25 scores for cell type token presence  
+    4. Combining scores using log(1 + gene_score * celltype_score)
+
+    The log(1 + x) transformation ensures:
+    - Both gene and cell type must be present for a positive score
+    - Higher individual scores produce higher joint scores
+    - Scores are numerically stable (no division by zero issues)
+
+    Args:
+        corpus: List of text passages to score.
+        gene_names: List of gene name variations to search for.
+        celltype_names: List of cell type name variations to search for.
+        celltype_suffix_allowed: Whether to allow suffixes after cell type names
+            (e.g., "Tregs" matches "Treg").
+
+    Returns:
+        numpy array of joint scores, one per passage.
+
+    Raises:
+        ValueError: If corpus is empty or if gene_names/celltype_names are empty.
+
+    Example:
+        >>> corpus = ["FOXP3 regulates Treg function", "Random text"]
+        >>> scores = get_joint_scores(
+        ...     corpus,
+        ...     gene_names=["FOXP3"],
+        ...     celltype_names=["Treg"]
+        ... )
+        >>> print(scores[0] > 0, scores[1] == 0)
+        True True
+    """
+    # Input validation
+    if not corpus:
+        raise ValueError("Corpus cannot be empty")
+    if not gene_names:
+        raise ValueError("gene_names cannot be empty")
+    if not celltype_names:
+        raise ValueError("celltype_names cannot be empty")
+
+    # Initialize stemmer
     stemmer = Stemmer.Stemmer("english")
 
-    # unstem cell type names when celltype_suffix is allowed
-    if celltype_suffix_allowed == True:
-        celltype_names = stemmer.stemWords(celltype_names)
-    # add all "-" connected forms of cell type
-    celltype_names.extend([re.sub("\\s+", "-", ct)
-                           for ct in celltype_names])
-    celltype_names = list(set(celltype_names))
+    # Prepare cell type names: stem them when suffix matching is enabled
+    # This ensures we match both stemmed and hyphenated variations
+    processed_celltype_names = list(celltype_names)
+    if celltype_suffix_allowed:
+        processed_celltype_names = stemmer.stemWords(processed_celltype_names)
 
-    # create customed tokenizer
+    # Add hyphenated versions of cell type names (e.g., "regulatory T cell" -> "regulatory-T-cell")
+    hyphenated_names = [re.sub(r"\s+", "-", ct)
+                        for ct in processed_celltype_names]
+    processed_celltype_names = list(
+        set(processed_celltype_names + hyphenated_names))
+
+    # Create custom tokenizer
     custom_tokenizer = create_tokenizer(
-        gene_names, celltype_names, stemmer_use=stemmer, celltype_suffix_allowed=celltype_suffix_allowed)
+        gene_aliases=list(gene_names),
+        celltype_aliases=processed_celltype_names,
+        stemmer_use=stemmer,
+        celltype_suffix_allowed=celltype_suffix_allowed
+    )
 
-    # tokenize the corpus
-    corpus_tokens = custom_tokenizer.tokenize(
-        corpus, return_as="tuple")
+    # Tokenize corpus
+    corpus_tokens = custom_tokenizer.tokenize(corpus, return_as="tuple")
     custom_tokenizer.reset_vocab()
 
-    # Create the BM25 model and index the corpus
+    # Build BM25 index
     retriever = bm25s.BM25()
     retriever.index(corpus_tokens)
 
-    gene_bm25 = retriever.get_scores(["__gene_token__"])
+    # Get BM25 scores for gene and cell type tokens
+    gene_bm25 = retriever.get_scores([GENE_TOKEN])
+    celltype_bm25 = retriever.get_scores([CELLTYPE_TOKEN])
 
-    celltype_bm25 = retriever.get_scores(["__celltype_token__"])
-
+    # Compute joint score: log(1 + gene_score * celltype_score)
+    # This rewards passages containing both tokens with high BM25 scores
     joint_scores = np.log(1 + gene_bm25 * celltype_bm25)
 
-    return (joint_scores)
+    return joint_scores
 
 
-def get_evidence_passages(xml_full_text: str, gene_names: list, celltype_names: list, top_n_keep: int, celltype_suffix_allowed=True):
+def get_evidence_passages(
+    xml_full_text: str,
+    gene_names: List[str],
+    celltype_names: List[str],
+    top_n_keep: int,
+    celltype_suffix_allowed: bool = True
+) -> Optional[pd.DataFrame]:
+    """
+    Extract top-N evidence passages from XML text containing both gene and cell type.
+
+    This is the main entry point for passage retrieval. It:
+    1. Extracts paragraphs from XML full text
+    2. Calculates joint BM25 scores for gene + cell type co-occurrence
+    3. Returns the top-N most relevant passages with positive scores
+
+    Args:
+        xml_full_text: Full article text in XML format (e.g., from Europe PMC).
+        gene_names: List of gene name variations to search for.
+        celltype_names: List of cell type name variations to search for.
+        top_n_keep: Maximum number of passages to return (will return fewer if
+            fewer passages have positive scores).
+        celltype_suffix_allowed: Whether to allow suffixes after cell type names.
+
+    Returns:
+        DataFrame with columns ["text", "jr_score"] containing the top passages,
+        sorted by score in descending order. Returns None if no passages could be
+        extracted from the XML. Returns empty DataFrame if no passages have
+        positive relevance scores.
+
+    Raises:
+        ValueError: If top_n_keep is not a positive integer.
+
+    Example:
+        >>> passages = get_evidence_passages(
+        ...     xml_text="<article><p>FOXP3 regulates Treg function...</p></article>",
+        ...     gene_names=["FOXP3", "FOXP-3"],
+        ...     celltype_names=["Treg", "regulatory T cell"],
+        ...     top_n_keep=3
+        ... )
+        >>> print(passages.iloc[0]["text"])
+        FOXP3 regulates Treg function...
+    """
+    # Validate top_n_keep
+    if not isinstance(top_n_keep, int) or top_n_keep <= 0:
+        raise ValueError(
+            f"top_n_keep must be a positive integer, got {top_n_keep}")
+
+    # Extract passages from XML
     corpus = extract_paragraphs_from_xml(xml_full_text, upper_limit=500)
+
     if len(corpus) == 0:
         return None
 
+    # Calculate joint relevance scores
     joint_scores = get_joint_scores(
-        corpus, gene_names, celltype_names, celltype_suffix_allowed=celltype_suffix_allowed)
+        corpus,
+        gene_names=list(gene_names),
+        celltype_names=list(celltype_names),
+        celltype_suffix_allowed=celltype_suffix_allowed
+    )
 
+    # Create DataFrame with scores
     passage_df = pd.DataFrame({
         "text": corpus,
         "jr_score": joint_scores
     })
 
+    # Sort by score (highest first)
     passage_df = passage_df.sort_values(by="jr_score", ascending=False)
     passage_df = passage_df.reset_index(drop=True)
 
-    # only keep relevant paragraphs
+    # Filter to only passages with positive scores
     passage_df_filtered = passage_df[passage_df["jr_score"] > 0]
+
     if passage_df_filtered.shape[0] == 0:
+        # No relevant passages found
         return passage_df_filtered
-    else:
-        n_passages_to_review = min(
-            passage_df_filtered.shape[0], top_n_keep)
-        passage_df_filtered = passage_df_filtered.iloc[0:n_passages_to_review,]
-        return passage_df_filtered
+
+    # Return top N passages (or all if fewer than N have positive scores)
+    n_passages_to_review = min(passage_df_filtered.shape[0], top_n_keep)
+    passage_df_filtered = passage_df_filtered.iloc[0:n_passages_to_review].copy(
+    )
+
+    return passage_df_filtered
 
 
 if __name__ == "__main__":
-    # PMC11050689
-    xml_text = get_fulltext_from_europepmc("PMC7264322")['xml_text']
+    """
+    Example usage and basic tests for the retriever module.
 
-    corpus = extract_paragraphs_from_xml(xml_text, upper_limit=500)
+    This demonstrates how to use the passage retrieval functions with
+    synthetic data that doesn't require external API calls.
+    """
+    print("=" * 70)
+    print("Example 1: Simple synthetic passage retrieval")
+    print("=" * 70)
 
-    gene_names = ["FOXP3"] + get_gene_aliases("FOXP3", "human")
-    celltype_names = ["CAF", "CAFs"]
+    # Synthetic test corpus
+    test_corpus = [
+        "FOXP3 is a transcription factor that plays a key role in Treg development.",
+        "Random text about something else without gene or cell mentions.",
+        "Regulatory T cells express FOXP3 as their master regulator.",
+        "Another passage discussing T cells but not FOXP3.",
+        "Treg cells are crucial for immune tolerance and express FOXP3.",
+        "FOXP3 mutations cause IPEX syndrome in humans.",
+    ]
 
-    # # Simple Tester
-    corpus = [
-        "CAFs are not cafes or cafeteria, it is the plural form of CAF"]
+    gene_names = ["FOXP3"]
+    celltype_names = ["Treg", "regulatory T cell"]
 
-    # custom_splitter(tester, ["FOXP3", "FOXP-3"],
-    #                 ["Treg", "regulatory T cell", "regulatory-t-cell", "T-suppressor cell"])
+    try:
+        scores = get_joint_scores(
+            test_corpus,
+            gene_names=gene_names,
+            celltype_names=celltype_names,
+            celltype_suffix_allowed=True
+        )
 
-    stemmer = Stemmer.Stemmer("english")
+        print(f"\nCorpus size: {len(test_corpus)} passages")
+        print(f"Gene names: {gene_names}")
+        print(f"Cell type names: {celltype_names}\n")
 
-    # unstem cell type query
-    celltype_names = stemmer.stemWords(celltype_names)
-    # add all "-" connected forms of cell type
-    celltype_names.extend([re.sub("\\s+", "-", ct)
-                           for ct in celltype_names])
-    celltype_names = list(set(celltype_names))
+        for i, (text, score) in enumerate(zip(test_corpus, scores)):
+            relevance = "✓ Relevant" if score > 0 else "✗ Not relevant"
+            print(f"[{relevance}] Score: {score:.4f}")
+            print(f"    Text: {text[:70]}...\n")
 
-    # create customed tokenizer
-    custom_tokenizer = create_tokenizer(
-        gene_names, celltype_names, stemmer_use=stemmer, celltype_suffix_allowed=False)
+    except Exception as e:
+        print(f"Error: {e}")
 
-    # tokenize the and corpus
-    corpus_tokens = custom_tokenizer.tokenize(
-        corpus, return_as="tuple")
-    custom_tokenizer.reset_vocab()
+    # Example 2: Demonstrating custom_splitter
+    print("\n" + "=" * 70)
+    print("Example 2: Custom tokenization")
+    print("=" * 70)
 
-    # Create the BM25 model and index the corpus
-    retriever = bm25s.BM25()
-    retriever.index(corpus_tokens)
+    sample_text = "FOXP3 regulates Treg function and Treg-mediated suppression."
+    tokens = custom_splitter(
+        sample_text,
+        keyword_list_1=["FOXP3"],
+        keyword_list_2=["Treg"],
+        k2_suffix_allowed=True
+    )
+    print(f"\nInput: {sample_text}")
+    print(f"Tokens: {tokens}")
 
-    gene_bm25 = retriever.get_scores(["__gene_token__"])
+    # Example 3: Error handling demonstration
+    print("\n" + "=" * 70)
+    print("Example 3: Error handling")
+    print("=" * 70)
 
-    celltype_bm25 = retriever.get_scores(["__celltype_token__"])
+    try:
+        # This should raise ValueError
+        get_joint_scores([], ["FOXP3"], ["Treg"])
+    except ValueError as e:
+        print(f"\nExpected error caught: {e}")
 
-    joint_scores = np.log(1 + gene_bm25 * celltype_bm25)
+    try:
+        # This should also raise ValueError
+        get_evidence_passages("<xml></xml>", ["FOXP3"], ["Treg"], top_n_keep=0)
+    except ValueError as e:
+        print(f"Expected error caught: {e}")
 
-    passage_df = pd.DataFrame({
-        "text": corpus,
-        "jr_score": joint_scores
-    })
-
-    passage_df = passage_df.sort_values(by="jr_score", ascending=False)
-
-    corpus_tokens[1]["foxp3"]
-    corpus_tokens[1]["ipex"]
-    # foxp3: 13, ipex: 743
-    for i in [38, 29, 9, 4, 13]:
-        text_examine = corpus_tokens[0][i]
-        occur1 = text_examine.count(13)
-        occur2 = text_examine.count(743)
-        print(f"foxp3 occurance = {occur1}")
-        print(f"ipex occurance = {occur2}")
-        print(f"text length = {len(text_examine)}")
-        print(f"term frequency = {(occur1 + occur2)/len(text_examine)}")
-
-    gene_bm25[[38, 29, 9, 4, 13]]
-
-    xml_text = get_fulltext_from_europepmc("PMC7264322")
-
-    df = get_evidence_passages(
-        xml_text,
-        gene_names=["FOXP3"] + get_gene_aliases("FOXP3", "human"),
-        celltype_names=["Treg", "T-reg", "Regulatory T cell"],
-        top_n_keep=5)
+    print("\n" + "=" * 70)
+    print("Phase 1 improvements complete!")
+    print("=" * 70)

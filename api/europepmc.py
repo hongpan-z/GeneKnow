@@ -1,7 +1,150 @@
 import requests
+import asyncio
+import re
 
 
-def search_europepmc(query, max_results=20):
+# Comprehensive surname prefix list for APA formatting
+# These prefixes should be treated as part of the last name
+SURNAME_PREFIXES = {
+    # French
+    'de', 'du', 'des', 'le', 'la', 'les', 'd\'', 'l\'',
+    # Dutch/Flemish
+    'van', 'der', 'den', 'ten', 'ter', 'van\'t', 'vander',
+    # German
+    'von', 'zu', 'vom', 'zur', 'zum',
+    # Italian
+    'di', 'da', 'del', 'della', 'degli', 'delle', 'dal', 'd\'',
+    # Spanish/Portuguese
+    'dos', 'do', 'das', 'y', 'e', 'san', 'santa',
+    # English/Irish/Scottish
+    'st', 'st.', 'mac', 'mc', 'o\'', 'fitz', 'm\'', 'm-',
+    # Arabic
+    'ben', 'ibn', 'abd', 'al', 'el', 'al-', 'el-',
+}
+
+# Multi-word surname prefixes (prefix, following_word)
+MULTI_WORD_PREFIXES = [
+    # Spanish
+    ('de', 'la'), ('de', 'los'), ('de', 'las'),
+    ('de', 'el'),  # sometimes written as "del"
+    # Dutch
+    ('van', 'der'), ('van', 'den'), ('van', 'de'), ('van', 'het'),
+    ('van\'t', None),  # special case: van't is one word
+    # German
+    ('von', 'der'), ('von', 'dem'),
+    # French
+    ('de', 'le'), ('de', 'la'), ('de', 'les'),
+    # Italian
+    ('d\'', None),  # d' followed by anything
+]
+
+
+def _is_surname_prefix(word):
+    """
+    Check if a word is a surname prefix (case-insensitive).
+    Also handles hyphenated and apostrophe cases.
+    """
+    if not word:
+        return False
+
+    # Normalize: lowercase and handle special characters
+    normalized = word.lower()
+
+    # Check exact match
+    if normalized in SURNAME_PREFIXES:
+        return True
+
+    # Check hyphenated prefixes (e.g., "al-", "el-")
+    if '-' in normalized:
+        prefix_part = normalized.split('-')[0]
+        if prefix_part in SURNAME_PREFIXES:
+            return True
+
+    # Check apostrophe prefixes (e.g., "d'", "l'")
+    if "'" in normalized:
+        prefix_part = normalized.split("'")[0]
+        if f"{prefix_part}'" in SURNAME_PREFIXES:
+            return True
+
+    return False
+
+
+def _extract_last_name(parts):
+    """
+    Extract the complete last name from name parts, handling surname prefixes.
+    In APA format, prefixes like "De", "van", "von" are part of the last name.
+
+    Europe PMC format: "LastName Initials" where LastName may include prefixes.
+    Examples:
+        "De Simone G" → ("De Simone", ["G"])  # "De" is prefix, "Simone" is last name
+        "van der Waals J" → ("van der Waals", ["J"])  # "van der" are prefixes, "Waals" is last name
+        "D'Angelo M" → ("D'Angelo", ["M"])  # "D'" is prefix attached to "Angelo"
+        "Smith J" → ("Smith", ["J"])  # No prefix
+
+    Args:
+        parts: List of name parts (e.g., ['De', 'Simone', 'G'] or ['Smith', 'J'])
+
+    Returns:
+        Tuple of (last_name, first_initials_parts)
+    """
+    if not parts:
+        return "", []
+
+    if len(parts) == 1:
+        return parts[0], []
+
+    # Check if the first word contains an attached prefix (e.g., D'Angelo, O'Brien, al-Rashid)
+    # These are single words where prefix is attached to the name
+    first_word = parts[0]
+    has_attached_prefix = False
+
+    # Check for apostrophe patterns: D'Angelo, O'Brien, etc.
+    if "'" in first_word:
+        prefix_part = first_word.split("'")[0].lower()
+        if f"{prefix_part}'" in SURNAME_PREFIXES:
+            has_attached_prefix = True
+
+    # Check for hyphen patterns: al-Rashid, etc.
+    if "-" in first_word:
+        prefix_part = first_word.split("-")[0].lower()
+        if f"{prefix_part}-" in SURNAME_PREFIXES or prefix_part in SURNAME_PREFIXES:
+            has_attached_prefix = True
+
+    if has_attached_prefix:
+        # Attached prefix case: the whole first word is the last name
+        # Example: D'Angelo M → last_name="D'Angelo", initials=["M"]
+        return parts[0], parts[1:]
+
+    # Check if first word is a standalone prefix (e.g., "De", "van", "von")
+    # Only treat as prefix when there are 3+ parts (e.g., "De Simone G", not "De S")
+    if not _is_surname_prefix(parts[0]) or len(parts) < 3:
+        # No prefix OR not enough parts - simple case: first word is last name, rest are initials
+        return parts[0], parts[1:]
+
+    # First word is a standalone prefix - build compound last name
+    # Pattern: (prefix )+ main_name
+    # Must leave at least one part for initials
+    last_name_parts = []
+    idx = 0
+
+    # First, collect all consecutive prefix words
+    while idx < len(parts) and _is_surname_prefix(parts[idx]):
+        last_name_parts.append(parts[idx])
+        idx += 1
+
+    # Now add the main name part (first non-prefix word)
+    # This must exist since we need at least one part for initials
+    if idx < len(parts):
+        last_name_parts.append(parts[idx])
+        idx += 1
+
+    last_name = ' '.join(last_name_parts)
+    initials_parts = parts[idx:]
+
+    return last_name, initials_parts
+
+
+async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=20):
     """
     Search papers via Europe PMC RESTful API and return a list of metadata dicts:
     [
@@ -9,8 +152,6 @@ def search_europepmc(query, max_results=20):
             "pmid": str,
             "pmcid": str,       # "" if not available
             "title": str,
-            "authors": [str],   # list of author names
-            "journal": str
         },
         ...
     ]
@@ -25,7 +166,9 @@ def search_europepmc(query, max_results=20):
     }
 
     try:
-        resp = requests.get(base_url, params=params, timeout=(5, 10))
+        async with europepmc_lock:
+            resp = requests.get(base_url, params=params, timeout=(5, 10))
+            await asyncio.sleep(0.1)
         resp.raise_for_status()
         data = resp.json()
     except Exception as e:
@@ -45,47 +188,17 @@ def search_europepmc(query, max_results=20):
         pmcid = doc.get("pmcid", "") or ""
 
         title = doc.get("title")
-        journal = doc.get("journalTitle")
-
-        # Build a list of author names
-        authors = []
-        author_list = doc.get("authorList", {}).get("author")
-
-        if author_list:
-            # authorList is a list of dicts with fullName / lastName / initials, etc.
-            for a in author_list:
-                name = (
-                    a.get("fullName")
-                    or " ".join(
-                        part
-                        for part in [a.get("lastName"), a.get("initials")]
-                        if part
-                    )
-                )
-                if name:
-                    authors.append(name)
-        else:
-            # Fallback: split the authorString "Last1 A, Last2 B, ..."
-            author_str = doc.get("authorString")
-            if author_str:
-                authors = [
-                    s.strip()
-                    for s in author_str.split(",")
-                    if s.strip()
-                ]
 
         details.append({
             "pmid": pmid,
             "pmcid": pmcid,
-            "title": title,
-            "authors": authors,
-            "journal": journal
+            "title": title
         })
 
     return details
 
 
-def get_fulltext_from_europepmc(pmcid):
+async def get_fulltext_from_europepmc(pmcid, europepmc_lock):
     """
     Retrieve full text of an open access paper from Europe PMC using PMID.
 
@@ -99,7 +212,9 @@ def get_fulltext_from_europepmc(pmcid):
     url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
 
     try:
-        response = requests.get(url, timeout=(3, 5))
+        async with europepmc_lock:
+            response = requests.get(url, timeout=(5, 10))
+            await asyncio.sleep(0.1)
     except requests.exceptions.RequestException as e:
         return {"xml_text": f"Request full text failed for {pmcid}:{e}", "note": f"Request full text failed for {pmcid}:{e}\n"}
 
@@ -109,7 +224,7 @@ def get_fulltext_from_europepmc(pmcid):
         return {"xml_text": f"No full text available for {pmcid}.", "note": f"No full text available for {pmcid}.\n"}
 
 
-def get_metadata_from_europepmc(pmid: str = None, pmcid: str = None):
+async def get_metadata_from_europepmc(europepmc_lock, pmid: str = None, pmcid: str = None):
     """
     Retrieve article metadata from Europe PMC using pmid or pmcid.
     """
@@ -121,7 +236,9 @@ def get_metadata_from_europepmc(pmid: str = None, pmcid: str = None):
         print("At least one of PMID and PMCID must be provided.")
         return ""
 
-    r = requests.get(url, timeout=(3, 5))
+    async with europepmc_lock:
+        r = requests.get(url, timeout=(5, 10))
+        await asyncio.sleep(0.1)
     if r.status_code == 200:
         return r.json()['resultList']['result']
     return ""
@@ -134,26 +251,49 @@ def format_apa_from_europepmc(json_data):
     """
     result = json_data[0]
 
-    # Authors (convert from "Vong KI, Leung CK, ..." → "Vong, K. I., Leung, C. K., ...")
+    # Authors (convert from "Vong KI, Leung CK, ..." → "Vong, K. I., & Leung, C. K., ...")
+    # Handles surname prefixes correctly: "De Simone G" → "De Simone, G."
     authors = result.get("authorString", "")
-    authors_split = [a.strip() for a in authors.split(",")]
+    authors_split = [a.strip().rstrip(".") for a in authors.split(",")]
     author_fmt = []
     for a in authors_split:
         parts = a.split()
         if len(parts) > 1:
-            last = parts[0]
-            initials = " ".join(p + "." for p in parts[1])
+            last, initials_parts = _extract_last_name(parts)
+            # Flatten initials: split multi-character initials into individual characters
+            flat_initials = [char for part in initials_parts for char in part]
+            initials = ". ".join(flat_initials) + "."
             author_fmt.append(f"{last}, {initials}")
         else:
             author_fmt.append(parts[0])
-    authors_str = ", ".join(author_fmt)
+    # Add ampersand before last author if there are 2+ authors
+    if len(author_fmt) > 1:
+        authors_str = ", ".join(author_fmt[:-1]) + ", & " + author_fmt[-1]
+    elif len(author_fmt) == 1:
+        authors_str = author_fmt[0]
+    else:
+        authors_str = ""
+
+    # Remove trailing periods from authors_str to prevent double periods (handles multiple periods)
+    # authors_str = re.sub(r'\.+$', '', authors_str)
 
     year = result.get("pubYear", "")
     title = result.get("title", "")
+    # Remove trailing period from title to prevent double periods
+    title = title.rstrip(".") if title else title
     journal = result.get("journalTitle", "")
     volume = result.get("journalVolume", "")
+    issue = result.get("issue", "")
     pages = result.get("pageInfo", "")
     doi = result.get("doi", "")
 
-    apa_ref = f"{authors_str} ({year}). {title} *{journal}*, {volume}, {pages}. https://doi.org/{doi}"
+    # Format issue number if available
+    issue_str = f"({issue})" if issue else ""
+
+    # Build APA citation with period after title and conditional DOI
+    if doi:
+        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, {volume}{issue_str}, {pages}. https://doi.org/{doi}"
+    else:
+        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, {volume}{issue_str}, {pages}."
+
     return apa_ref
