@@ -169,45 +169,6 @@ def _split_into_chunks(text: str, max_chunk_size: int):
     return chunks
 
 
-def save_output_to_csv(dict_list, file_path):
-    """
-    Save a list of dictionaries to a CSV file with quoted entries.
-    Expects keys: Gene, Summary, PMID, Reference.
-    """
-    fieldnames = ["Gene", "Summary", "PMID", "Reference"]
-
-    with open(file_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(
-            f,
-            fieldnames=fieldnames,
-            delimiter=",",
-            quotechar='"',
-            quoting=csv.QUOTE_ALL  # ensures every entry is quoted
-        )
-        writer.writeheader()
-        writer.writerows(dict_list)
-
-
-def save_usage_to_csv(dict_list, file_path):
-    """
-    Save a list of dictionaries to a CSV file with quoted entries.
-    Expects keys: Gene, Summary, PMID, Reference.
-    """
-    fieldnames = ["total_queries", "input_tokens",
-                  "output_tokens", "total_tokens", "Gene"]
-
-    with open(file_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(
-            f,
-            fieldnames=fieldnames,
-            delimiter=",",
-            quotechar='"',
-            quoting=csv.QUOTE_ALL  # ensures every entry is quoted
-        )
-        writer.writeheader()
-        writer.writerows(dict_list)
-
-
 def multi_replace(text: str, mapping: dict) -> str:
     '''
     mapping is a dictionary with keys as targets and values as replacements

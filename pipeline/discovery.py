@@ -1,0 +1,303 @@
+"""Discovery mode pipeline for GeneKnow."""
+
+import asyncio
+import logging
+from pathlib import Path
+import pandas as pd
+from openai import AsyncOpenAI
+import os
+
+from GeneKnow.core.config import CONFIG
+from GeneKnow.llm.tracker import GPTUsageTracker
+from GeneKnow.llm.prompts import summarize_passage, summarize_article, verify_article_summary, generate_synopsis
+from GeneKnow.api.europepmc import get_metadata_from_europepmc, format_apa_from_europepmc
+from GeneKnow.processing.retrieval import retrieve_passages_from_papers
+from GeneKnow.processing.html import generate_html_report, generate_paper_html_report
+from GeneKnow.processing.text import generate_query, format_synopsis
+from GeneKnow.utils.helpers import (
+    validate_project_name, initialize_output_files, resolve_gene_source,
+    write_report_entry, write_usage_entry, early_cancel, prepare_gene_context
+)
+
+logger = logging.getLogger(__name__)
+
+# Global locks - will be passed from cli.py
+out_report_lock = None
+out_usage_lock = None
+pubmed_lock = None
+europepmc_lock = None
+ncbi_lock = None
+tracker_lock = None
+error_genes_lock = None
+
+
+async def async_discover(args, locks_dict, search_dispatch):
+    """Run discovery mode asynchronously.
+
+    Args:
+        args: Parsed command line arguments
+        locks_dict: Dictionary of async locks
+        search_dispatch: Dictionary mapping search engine names to functions
+    """
+    # Set global locks from dict
+    global out_report_lock, out_usage_lock, pubmed_lock, europepmc_lock, ncbi_lock, tracker_lock, error_genes_lock
+    out_report_lock = locks_dict['out_report_lock']
+    out_usage_lock = locks_dict['out_usage_lock']
+    pubmed_lock = locks_dict['pubmed_lock']
+    europepmc_lock = locks_dict['europepmc_lock']
+    ncbi_lock = locks_dict['ncbi_lock']
+    tracker_lock = locks_dict['tracker_lock']
+    error_genes_lock = locks_dict['error_genes_lock']
+
+    print("discover mode:", args)
+
+    # Validate project name
+    if not validate_project_name(args.name):
+        logger.error(
+            "Project name must contain only alphanumeric characters, hyphens, and underscores.")
+        return 1
+
+    # Create project subdirectory
+    project_dir = args.outdir / args.name
+
+    search_fun = search_dispatch[args.search_engine]
+
+    # read in gene list
+    g_list = resolve_gene_source(args)
+
+    # optional parameters
+    model_used = CONFIG.DEFAULT_MODEL
+
+    # Initialize output files and directories
+    await initialize_output_files(project_dir, "discover")
+
+    # Initialize error genes tracking
+    error_genes = []
+
+    # Load API key from environment variable
+    client_async = AsyncOpenAI(
+        api_key=os.getenv("OPENAI_API_KEY"))
+    # at most N ChatGPT calls will be executed at the same time
+    openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
+
+    async def per_gene_discover(g_primary_name, args, client, semaphore, error_genes):
+        ct_all_names = args.constraint
+
+        # initiate variables
+        tracker = GPTUsageTracker()  # initiate token usage tracker
+        # Use standardized CSV headers (Summary instead of Synopsis, PMID field added)
+        report_dict = {"Gene": g_primary_name, "Summary": "",
+                       "PMID": "", "References": "", "Note": ""}
+
+        # Prepare gene context (aliases and prompt parameters)
+        gene_context = await prepare_gene_context(
+            g_primary_name, args.species, args.auto_alias,
+            ct_all_names, ncbi_lock, client
+        )
+        g_secondary_names = gene_context["secondary_names"]
+        prompt_paramters = gene_context["prompt_parameters"]
+
+        # generate query string
+        query_string = generate_query(g_primary_name, g_secondary_names,
+                                      ct_all_names)
+        print(f"Search query: {query_string}")
+
+        # first-step retrieval: retrieve relevant papers
+        try:
+            pubmed_res = await search_fun(
+                query=query_string, pubmed_lock=pubmed_lock, europepmc_lock=europepmc_lock, max_results=CONFIG.MAX_SEARCH_RESULTS)
+        except Exception as e:
+            return await early_cancel(project_dir, g_primary_name,
+                                      "An error occurred while searching for papers.",
+                                      report_dict, tracker, out_report_lock, out_usage_lock, "discover",
+                                      error_genes, error_genes_lock)
+
+        # Only keep papers with PMCID
+        pubmed_res = [
+            paper_dict for paper_dict in pubmed_res if paper_dict['pmcid'] != '']
+
+        if len(pubmed_res) == 0:
+            return await early_cancel(project_dir, g_primary_name,
+                                      "No relevant papers with PMCID were found or available.",
+                                      report_dict, tracker, out_report_lock, out_usage_lock, "discover",
+                                      error_genes, error_genes_lock)
+
+        # second-step retreive: retrieve evidence passages
+        out_dict = await retrieve_passages_from_papers(pubmed_res, args.max_papers, args.max_passages, [
+            g_primary_name] + g_secondary_names, ct_all_names, europepmc_lock, args.suffix_allowed)
+        papers_to_review = out_dict["papers_to_review"]
+        passage_df_list = out_dict["passage_df_list"]
+
+        # review a paper, return a verified summary
+        async def review_the_paper(paper: dict, passage_df: pd.core.frame.DataFrame, args, semaphore):
+            if len(passage_df) == 0:
+                return {"id": paper["pmid"], "summary": "", "note": "No relevant passage was found in this paper."}
+
+            # summarize evidence passages
+            print(
+                f"[PMID {paper['pmid']}] Generating passage summaries...")
+            passage_summary = await asyncio.gather(*(summarize_passage(psg, tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used) for psg in passage_df["text"]), return_exceptions=True)
+
+            passage_df["summary"] = passage_summary
+
+            # output evidence passages and passage summaries
+            passage_df.to_csv(project_dir / CONFIG.EVIDENCE_PASSAGES_SUBDIR /
+                              f"{g_primary_name}_PMID{paper['pmid']}_evidence_passages.csv", index=False)
+
+            # skip if none of the passages revealed function
+            valid_indices = passage_df[passage_df["summary"]
+                                       != CONFIG.NO_FUNCTION_MARKER].index
+            if len(valid_indices) == 0:
+                return {"id": paper["pmid"], "summary": "", "note": "No function was revealed by this paper."}
+
+            # generate article summary
+            print(
+                f"[PMID {paper['pmid']}] Generating the article summary...")
+            try:
+                article_summary = await summarize_article(
+                    passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used)
+            except Exception as e:
+                return {"id": paper["pmid"], "summary": "", "note": "An error occurred while generating the summary."}
+
+            # verify article summaries
+            print(
+                f"[PMID {paper['pmid']}] Verifying the article summary...")
+            try:
+                veri_summary = await verify_article_summary(
+                    article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used)
+            except Exception as e:
+                return {"id": paper["pmid"], "summary": "", "note": "An error occurred while verifying the summary."}
+
+            return {"id": paper["pmid"], "summary": veri_summary, "note": ""}
+
+        # verified_article_summaries has the same length as papers_to_review
+        verified_article_summaries = await asyncio.gather(*(review_the_paper(papers_to_review[i], passage_df_list[i], args, openai_semaphore) for i in range(len(papers_to_review))), return_exceptions=True)
+
+        # Check if any paper had an error note
+        if any(d.get("note", "").startswith("An error") for d in verified_article_summaries if isinstance(d, dict)):
+            async with error_genes_lock:
+                error_genes.append(g_primary_name)
+
+        # construct citations
+        for paper in papers_to_review:
+            try:
+                full_meta = await get_metadata_from_europepmc(
+                    europepmc_lock=europepmc_lock, pmcid=paper["pmcid"])
+                paper["citation"] = format_apa_from_europepmc(full_meta)
+            except Exception:
+                paper["citation"] = f"PMID: {paper['pmid']}"
+
+        # Compose synopsis
+        # skip if all the article summaries are blank
+        if all(d["summary"] == "" for d in verified_article_summaries):
+            return await early_cancel(project_dir, g_primary_name,
+                                      "No verified evidence for synopsis generation.",
+                                      report_dict, tracker, out_report_lock, out_usage_lock, "discover",
+                                      error_genes, error_genes_lock)
+
+        print("Generating synopsis...")
+        synopsis = await generate_synopsis(
+            verified_article_summaries, tracker, prompt_paramters, tracker_lock, semaphore, model=model_used)
+
+        if len(synopsis) > 0:
+            synopsis_out = format_synopsis(synopsis, papers_to_review)
+
+            synopsis_text_integrated = synopsis_out["synopsis"] + \
+                "\n\n" + synopsis_out['bibliography']
+
+            report_dict["Summary"] = synopsis_out["synopsis"]
+            report_dict["References"] = synopsis_out["bibliography"]
+            report_dict["PMID"] = "\n".join(synopsis_out["pmids"])
+
+            # save synopsis
+            print(f"{g_primary_name} synopsis finished")
+            with open(project_dir / CONFIG.SYNOPSES_SUBDIR / f"{g_primary_name}_synopsis.txt", "w") as file:
+                file.write(synopsis_text_integrated)
+        else:
+            report_dict["Note"] = "Article summaries do not support the generation of synopsis."
+
+        # regular output
+        paper_summaries_out = []
+        for i, paper in enumerate(papers_to_review):
+            pmid = paper["pmid"]
+            citation = paper["citation"]
+            paper_summaries_out.append(
+                {"Gene": g_primary_name, "Summary": verified_article_summaries[i]["summary"],
+                 "PMID": pmid, "Reference": citation, "Note": verified_article_summaries[i]["note"]})
+
+        # save article summaries
+        pd.DataFrame(paper_summaries_out).to_csv(
+            project_dir / CONFIG.ARTICLE_SUMMARIES_SUBDIR / f"{g_primary_name}_paper_summaries.csv", index=False)
+
+        # generate paper-level HTML reports
+        print(
+            f"Generating paper-level HTML reports for {g_primary_name}...")
+        for i, paper in enumerate(papers_to_review):
+            pmid = paper["pmid"]
+            citation = paper["citation"]
+            article_summary = verified_article_summaries[i]["summary"]
+            note = verified_article_summaries[i]["note"]
+            passage_df = passage_df_list[i]
+
+            # Only generate HTML if we have a valid summary
+            if article_summary:
+                try:
+                    html_path = project_dir / "html" / \
+                        f"{g_primary_name}_PMID{pmid}.html"
+                    generate_paper_html_report(
+                        gene=g_primary_name,
+                        pmid=pmid,
+                        reference=citation,
+                        article_summary=article_summary,
+                        passage_df=passage_df,
+                        output_path=html_path,
+                        note=note
+                    )
+                    # print(f"  Generated HTML: {html_path.name}")
+                except Exception as e:
+                    logger.error(
+                        f"Failed to generate HTML for {g_primary_name} PMID {pmid}: {e}")
+
+        # append to report and usage files using helper functions
+        await write_report_entry(project_dir, report_dict, out_report_lock, "discover")
+        await write_usage_entry(project_dir, tracker, g_primary_name, out_usage_lock)
+
+        # Check if report has an error note
+        if report_dict.get("Note", "").startswith("An error"):
+            async with error_genes_lock:
+                error_genes.append(g_primary_name)
+
+        return report_dict
+
+    results = await asyncio.gather(*(per_gene_discover(g, args, client_async, openai_semaphore, error_genes) for g in g_list), return_exceptions=True)
+
+    # Collect all report_dicts from successful results (filter out exceptions and None values)
+    all_report_dicts = []
+    for result in results:
+        if isinstance(result, dict):
+            all_report_dicts.append(result)
+        elif isinstance(result, Exception):
+            logger.error(
+                f"Gene processing failed with exception: {result}")
+
+    # Generate HTML report after all genes are processed
+    try:
+        html_path = generate_html_report(
+            project_dir=project_dir,
+            report_dicts=all_report_dicts,
+            title=f"GeneKnow Discover Report - {args.name}",
+            output_filename=CONFIG.REPORT_HTML_FILENAME,
+            sort_by_gene=True
+        )
+        print(f"HTML report generated: {html_path}")
+    except Exception as e:
+        print(f"Warning: Failed to generate HTML report: {e}")
+
+    # Write error genes to file
+    if error_genes:
+        error_genes_path = project_dir / "error_genes.txt"
+        with open(error_genes_path, "w") as file:
+            file.write("\n".join(error_genes))
+        print(f"Error genes written to: {error_genes_path}")
+
+    return 0
