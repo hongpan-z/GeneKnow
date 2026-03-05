@@ -71,7 +71,7 @@ def _basic_tokenize(text: str):
     Returns a list of tokens.
     """
     tokens = []
-    for t in text.split():
+    for t in re.split(r"[\/|\s;,]+", text):
         cleaned = re.sub(r"^\W+|\W+$", "", t).lower()
         if cleaned:
             tokens.append(cleaned)
@@ -256,6 +256,32 @@ def format_synopsis(synopsis: str, papers_to_cite: list):
     pmids = [paper["pmid"] for paper in papers_sorted]
 
     return ({"synopsis": synopsis, "bibliography": bibliography, "pmids": pmids})
+
+
+def jaccard_similarity(sentence1: str, sentence2: str) -> float:
+    """
+    Calculate Jaccard similarity between two sentences.
+
+    Args:
+        sentence1: First sentence
+        sentence2: Second sentence
+
+    Returns:
+        Jaccard similarity score between 0 and 1
+    """
+    # Tokenize sentences using existing tokenizer
+    tokens1 = set(_basic_tokenize(sentence1))
+    tokens2 = set(_basic_tokenize(sentence2))
+
+    # Handle edge case: both sentences empty
+    if not tokens1 and not tokens2:
+        return 1.0
+
+    # Calculate Jaccard similarity: |A ∩ B| / |A ∪ B|
+    intersection = len(tokens1 & tokens2)
+    union = len(tokens1 | tokens2)
+
+    return intersection / union if union > 0 else 0.0
 
 
 if __name__ == "__main__":

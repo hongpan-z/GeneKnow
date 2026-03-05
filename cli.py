@@ -109,13 +109,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-papers",
         type=int,
         default=CONFIG.DEFAULT_MAX_PAPERS,
-        help='Max number of papers to review'
+        help='Max number of papers to review (default: 3)'
     )
     p_discover.add_argument(
         "--max-passages",
         type=int,
         default=CONFIG.DEFAULT_MAX_PASSAGES,
-        help='Max number of passages (paragraphs) to review per passage'
+        help='Max number of passages (paragraphs) to review per passage (default: 3)'
     )
     p_discover.add_argument(
         "--search-engine",

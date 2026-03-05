@@ -21,15 +21,6 @@ from GeneKnow.utils.helpers import (
 
 logger = logging.getLogger(__name__)
 
-# Global locks - will be passed from cli.py
-out_report_lock = None
-out_usage_lock = None
-pubmed_lock = None
-europepmc_lock = None
-ncbi_lock = None
-tracker_lock = None
-error_genes_lock = None
-
 
 async def async_discover(args, locks_dict, search_dispatch):
     """Run discovery mode asynchronously.
@@ -136,9 +127,9 @@ async def async_discover(args, locks_dict, search_dispatch):
             # summarize evidence passages
             print(
                 f"[PMID {paper['pmid']}] Generating passage summaries...")
-            passage_summary = await asyncio.gather(*(summarize_passage(psg, tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used) for psg in passage_df["text"]), return_exceptions=True)
+            passage_summaries = await asyncio.gather(*(summarize_passage(psg, tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used) for psg in passage_df["text"]), return_exceptions=True)
 
-            passage_df["summary"] = passage_summary
+            passage_df["summary"] = passage_summaries
 
             # output evidence passages and passage summaries
             passage_df.to_csv(project_dir / CONFIG.EVIDENCE_PASSAGES_SUBDIR /

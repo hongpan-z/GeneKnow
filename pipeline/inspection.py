@@ -19,18 +19,10 @@ from GeneKnow.utils.helpers import (
 
 logger = logging.getLogger(__name__)
 
-# Global locks - will be passed from cli.py
-out_report_lock = None
-out_usage_lock = None
-europepmc_lock = None
-ncbi_lock = None
-tracker_lock = None
-error_genes_lock = None
-
 
 async def async_inspect(args, locks_dict):
     """Run inspection mode asynchronously.
-    
+
     Args:
         args: Parsed command line arguments
         locks_dict: Dictionary of async locks
@@ -43,7 +35,7 @@ async def async_inspect(args, locks_dict):
     ncbi_lock = locks_dict['ncbi_lock']
     tracker_lock = locks_dict['tracker_lock']
     error_genes_lock = locks_dict['error_genes_lock']
-    
+
     print("inspect mode:", args)
 
     # Validate project name
@@ -122,8 +114,8 @@ async def async_inspect(args, locks_dict):
 
         print(
             f"[PMID {target_pmid}] Generating passage summaries for {g_primary_name}...")
-        passage_summary = await asyncio.gather(*(summarize_passage(psg, tracker, prompt_paramters, tracker_lock, semaphore, model=model_used) for psg in passage_df["text"]), return_exceptions=True)
-        passage_df["summary"] = passage_summary
+        passage_summaries = await asyncio.gather(*(summarize_passage(psg, tracker, prompt_paramters, tracker_lock, semaphore, model=model_used) for psg in passage_df["text"]), return_exceptions=True)
+        passage_df["summary"] = passage_summaries
 
         passage_df.to_csv(project_dir / CONFIG.EVIDENCE_PASSAGES_SUBDIR /
                           f"{g_primary_name}_PMID{target_pmid}_evidence_passages.csv", index=False)
