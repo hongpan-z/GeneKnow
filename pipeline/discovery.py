@@ -9,7 +9,8 @@ import os
 
 from GeneKnow.core.config import CONFIG
 from GeneKnow.llm.tracker import GPTUsageTracker
-from GeneKnow.llm.prompts import summarize_passage, summarize_article, verify_article_summary, generate_synopsis
+from GeneKnow.llm.prompts import (summarize_passage, summarize_article, verify_article_summary, 
+                                   generate_synopsis, generate_brief_from_summary, generate_synopsis_from_briefs)
 from GeneKnow.api.europepmc import get_metadata_from_europepmc, format_apa_from_europepmc
 from GeneKnow.processing.retrieval import retrieve_passages_from_papers
 from GeneKnow.processing.html import generate_html_report, generate_paper_html_report
@@ -122,7 +123,7 @@ async def async_discover(args, locks_dict, search_dispatch):
         # review a paper, return a verified summary
         async def review_the_paper(paper: dict, passage_df: pd.core.frame.DataFrame, args, semaphore):
             if len(passage_df) == 0:
-                return {"id": paper["pmid"], "summary": "", "note": "No relevant passage was found in this paper."}
+                return {"pmid": paper["pmid"], "summary": "", "note": "No relevant passage was found in this paper."}
 
             # summarize evidence passages
             print(
@@ -139,7 +140,7 @@ async def async_discover(args, locks_dict, search_dispatch):
             valid_indices = passage_df[passage_df["summary"]
                                        != CONFIG.NO_FUNCTION_MARKER].index
             if len(valid_indices) == 0:
-                return {"id": paper["pmid"], "summary": "", "note": "No function was revealed by this paper."}
+                return {"pmid": paper["pmid"], "summary": "", "note": "No function was revealed by this paper."}
 
             # generate article summary
             print(
@@ -148,18 +149,26 @@ async def async_discover(args, locks_dict, search_dispatch):
                 article_summary = await summarize_article(
                     passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used)
             except Exception as e:
-                return {"id": paper["pmid"], "summary": "", "note": "An error occurred while generating the summary."}
+                return {"pmid": paper["pmid"], "summary": "", "note": "An error occurred while generating the summary."}
 
             # verify article summaries
             print(
                 f"[PMID {paper['pmid']}] Verifying the article summary...")
             try:
-                veri_summary = await verify_article_summary(
+                veri_summary, final_claims, revision_list = await verify_article_summary(
                     article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used)
             except Exception as e:
-                return {"id": paper["pmid"], "summary": "", "note": "An error occurred while verifying the summary."}
+                return {"pmid": paper["pmid"], "summary": "", "brief": "", "note": "An error occurred while verifying the summary."}
 
-            return {"id": paper["pmid"], "summary": veri_summary, "note": ""}
+            # generate brief from verified summary
+            print(f"[PMID {paper['pmid']}] Generating brief...")
+            try:
+                brief = await generate_brief_from_summary(
+                    veri_summary, prompt_paramters, tracker, tracker_lock, openai_semaphore, model=model_used)
+            except Exception as e:
+                brief = ""
+
+            return {"pmid": paper["pmid"], "summary": veri_summary, "brief": brief, "note": ""}
 
         # verified_article_summaries has the same length as papers_to_review
         verified_article_summaries = await asyncio.gather(*(review_the_paper(papers_to_review[i], passage_df_list[i], args, openai_semaphore) for i in range(len(papers_to_review))), return_exceptions=True)
@@ -186,9 +195,19 @@ async def async_discover(args, locks_dict, search_dispatch):
                                       report_dict, tracker, out_report_lock, out_usage_lock, "discover",
                                       error_genes, error_genes_lock)
 
-        print("Generating synopsis...")
-        synopsis = await generate_synopsis(
-            verified_article_summaries, tracker, prompt_paramters, tracker_lock, semaphore, model=model_used)
+        # Extract briefs for synopsis generation (use pre-assigned internal IDs from papers_to_review)
+        structured_briefs = []
+        for i, summary_dict in enumerate(verified_article_summaries):
+            if isinstance(summary_dict, dict) and summary_dict.get("brief"):
+                structured_briefs.append({
+                    "id": str(papers_to_review[i]["id"]),
+                    "brief": summary_dict["brief"]
+                })
+
+        # Generate synopsis from briefs
+        print("Generating synopsis from briefs...")
+        synopsis = await generate_synopsis_from_briefs(
+            structured_briefs, prompt_paramters, tracker, tracker_lock, semaphore, model=model_used)
 
         if len(synopsis) > 0:
             synopsis_out = format_synopsis(synopsis, papers_to_review)

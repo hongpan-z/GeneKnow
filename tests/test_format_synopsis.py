@@ -54,11 +54,11 @@ def format_synopsis(synopsis: str, papers_to_cite: list):
 if __name__ == "__main__":
     synopsis = "SOX9 contributes to astrocyte differentiation during early neurodevelopment [3]. It acts alongside nuclear factor I-A and Notch pathways [3]. This role is described within a neuronal environment that may be compromised by genetic factors in schizophrenia [3]."
     papers_to_review = [
-        {"pmid": "36759368", "citation":
+        {"id": 1, "pmid": "36759368", "citation":
             "McKee, A. C., Stein, T. D., Huber, B. R., Crary, J. F., Bieniek, K., Dickson, D., Alvarez, V. E., Cherry, J. D., Farrell, K., Butler, M., Uretsky, M., Abdolmohammadi, B., Alosco, M. L., Tripodis, Y., Mez, J., & Daneshvar, D. H. (2023). Chronic traumatic encephalopathy (CTE): criteria for neuropathological diagnosis and relationship to repetitive head impacts. <i>Acta Neuropathol</i>, 145(4), 371-394. https://doi.org/10.1007/s00401-023-02540-w"},
-        {"pmid": "39985481", "citation":
+        {"id": 2, "pmid": "39985481", "citation":
             "Feng, Y., Cao, S. Q., Shi, Y., Sun, A., Flanagan, M. E., Leverenz, J. B., Pieper, A. A., Jung, J. U., Cummings, J., Fang, E. F., Zhang, P., & Cheng, F. (2025). Human herpesvirus-associated transposable element activation in human aging brains with Alzheimer's disease. <i>Alzheimers Dement</i>, 21(2), e14595. https://doi.org/10.1002/alz.14595"},
-        {"pmid": "40427508", "citation":
+        {"id": 3, "pmid": "40427508", "citation":
             "Vellucci, L., Mazza, B., Barone, A., Nasti, A., De Simone, G., Iasevoli, F., & de Bartolomeis, A. (2025). The Role of Astrocytes in the Molecular Pathophysiology of Schizophrenia: Between Neurodevelopment and Neurodegeneration. <i>Biomolecules</i>, 15(5), 615. https://doi.org/10.3390/biom15050615"}
     ]
     res = format_synopsis(synopsis, papers_to_review)

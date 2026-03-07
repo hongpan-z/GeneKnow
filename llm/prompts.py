@@ -7,6 +7,50 @@ from typing import Any, Iterable, Mapping, Tuple
 import asyncio
 import pandas as pd
 
+CLAIM_SCHEMA = {
+    "title": "ClaimsObject",
+    "type": "array",
+    "items": {
+        "type": "object",
+        "required": ["id", "claim"],
+        "additionalProperties": False,
+        "properties": {
+            "id": {"type": "integer"},
+            "claim": {"type": "string"}
+        }
+    }
+}
+
+VERI_SCHEMA = {
+    "title": "VeriObject",
+    "type": "array",
+    "items": {
+        "type": "object",
+        "required": ["id", "flag", "new"],
+        "additionalProperties": False,
+        "properties": {
+            "id": {"type": "integer"},
+            "flag": {"type": "string", "enum": ["yes", "no", "partial"]},
+            "new": {"type": "string"}
+        }
+    }
+}
+
+CATEGORY_SCHEMA = {
+    "title": "CategoryObject",
+    "type": "array",
+    "items": {
+        "type": "object",
+        "required": ["id", "claim", "category"],
+        "additionalProperties": False,
+        "properties": {
+            "id": {"type": "integer"},
+            "claim": {"type": "string"},
+            "category": {"type": "string", "enum": ["role", "context", "mechanism", "outcome", "other"]}
+        }
+    }
+}
+
 
 def has_sequential_ids(items: Iterable[Mapping[str, Any]]) -> Tuple[bool, str]:
     """Check if a list of dicts has sequential integer IDs starting from 1."""
@@ -49,11 +93,12 @@ async def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_param
                    {"role": "developer",
                     "content": f"""
 Instructions:
-- Summarize ONLY claims that explicitly involve BOTH {gene} and {cell_type}, in <100 words.
-- Prioritize HIGH-LEVEL statements and specific relationship first (e.g., "key regulator," "specifies," "required for," "drives {cell_type} identity/specification").
-- Prefer causal/mechanistic language ONLY when the passage provides evidence (e.g., knockout/knockdown/overexpression, inhibition, rescue, necessity/sufficiency). Use verbs like "specifies," "is required for," "drives," "promotes," "represses," "maintains," "mediates," or "regulates."
+- Summarize the role and functions {gene} plays in {cell_type}, in <100 words.
+- Prioritize HIGH-LEVEL statements and specific role first (e.g., "key regulator," "specifies," "required for," "drives {cell_type} identity/specification").
+- Prefer causal/mechanistic language ONLY when the passage explicitly mentioned. Use verbs like "specifies," "is required for," "drives," "promotes," "represses," "maintains," "mediates," or "regulates."
 - If the passage is observational only (expression, correlation, co-localization), use observational language: "{gene} is (specifically) expressed/enriched in {cell_type}" or "correlates with {cell_type} state."
-- Preserve key context and conditions stated in the passage (do not omit), for example: developmental stage (e.g., "during development"), disease/injury state, adult vs embryonic, species, tissue/region, and experimental context.
+- Preserve key context and conditions stated in the passage (do not omit), for example: developmental stage, disease/injury state, adult vs embryonic, species, tissue/region, and experimental context.
+- Structure logically when supported (biological role & setting → molecular mechanism → downstream cellular consequences → system-level outcome).
 - Interpret the text literally, and do not add, assume or generalize beyond the passage. (e.g. do not add context or conditions that were not explicitly mentioned in the original text.)
 - Output plain text only.
 - If methods/figure legend only, or no {gene}-{cell_type} relationship, respond: no function revealed
@@ -96,15 +141,15 @@ async def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_
                    {"role": "developer",
                     "content": f"""
 Instructions:
-- Merge summaries split by '-' into one summary (<150 words).
-- Preserve original content while removing redundancy and prioritizing mechanistic claims over descriptive phenotypes.
+- Merge summaries split by '-' into one summary, remove redundancy (<150 words).
+- Focus on claims involving {gene} and {cell_type}.
 - Stay faithful to the text: do not add or infer details; keep explicit conditions and contexts when stated (e.g. “stage”, “disease”, “model”). You may reorganize for clarity.
-- Structure logically when supported (biological role & setting → molecular mechanism → downstream cellular consequences → system-level outcome).
-- Write in concise sentences (one main idea each); avoid long multi-clause sentences.
+- Structure logically when supported ({gene} funtional role & setting → molecular mechanism → downstream cellular consequences → system-level outcome).
+- Write in concise sentences; avoid long multi-clause sentences.
 - Use explicit subjects and avoid ambiguous pronouns or demonstratives such as “these cells”, "this mechanism".
 - Use strong causal verbs only if explicitly supported.
-- Avoid stacking multiple causal steps in one sentence (max one clear causal step per sentence).
-- Focus only on biological function involving both {gene} and {cell_type}.
+- Write as flowing prose (no bullet points, no section headers, no title).
+- Avoid stacking multiple causal steps in one sentence (max two clear causal step per sentence).
 - Return plain text only.
                     """},
                    {"role": "user",
@@ -121,36 +166,6 @@ Instructions:
         tracker.update(response.usage)
     # print(response.model_dump_json(indent=2))
     return response.output_text
-
-
-CLAIM_SCHEMA = {
-    "title": "ClaimsObject",
-    "type": "array",
-    "items": {
-        "type": "object",
-        "required": ["id", "claim"],
-        "additionalProperties": False,
-        "properties": {
-            "id": {"type": "integer"},
-            "claim": {"type": "string"}
-        }
-    }
-}
-
-VERI_SCHEMA = {
-    "title": "VeriObject",
-    "type": "array",
-    "items": {
-        "type": "object",
-        "required": ["id", "flag", "new"],
-        "additionalProperties": False,
-        "properties": {
-            "id": {"type": "integer"},
-            "flag": {"type": "string", "enum": ["yes", "no", "partial"]},
-            "new": {"type": "string"}
-        }
-    }
-}
 
 
 async def extract_claims(
@@ -610,9 +625,8 @@ async def verify_article_summary(target_summary, passages: pd.core.series.Series
     This is the main orchestration function that uses the following steps:
     1. Extract claims from summary using extract_claims()
     2. Verify claims against passages using verify_claims_against_passages()
-    3. Classify claims using classify_claims()
-    4. Remove unsupported claims using remove_unsupported_claims()
-    5. Modify claims with missing context using modify_claims()
+    3. Classify claims and generate revision list using classify_claims() and generate_revision_list()
+    4. Apply revisions to summary using apply_revisions_to_summary()
 
     Args:
         target_summary: Summary text to verify
@@ -624,8 +638,11 @@ async def verify_article_summary(target_summary, passages: pd.core.series.Series
         model: GPT model to use
 
     Returns:
-        Corrected summary string, or "no function revealed" if all claims unsupported,
-        or "Verification Failed" if verification process fails.
+        Tuple of:
+        - verified_summary: Corrected summary string after applying revisions
+        - final_claims: List of final claims after verification
+        - revision_list: List of revisions applied to the summary
+        Returns "Verification Failed" if verification process fails.
     """
     client = prompt_paramters["client"]
 
@@ -674,6 +691,337 @@ async def verify_article_summary(target_summary, passages: pd.core.series.Series
     )
 
     return verified_summary, final_claims, revision_list
+
+
+async def categorize_claims(
+    final_claims: list,
+    client: AsyncOpenAI,
+    semaphore: asyncio.Semaphore,
+    tracker: GPTUsageTracker,
+    tracker_lock: asyncio.Lock,
+    model: str = "gpt-5-mini",
+    max_attempts: int = 2
+) -> list:
+    """
+    Categorize each claim as one of: "role", "context", "mechanism", "outcome", "other".
+
+    Args:
+        final_claims: List of claim dictionaries with format [{"id": int, "claim": str}, ...]
+        client: AsyncOpenAI client instance
+        semaphore: Semaphore for rate limiting
+        tracker: GPT usage tracker
+        tracker_lock: Lock for thread-safe tracker updates
+        model: GPT model to use
+        max_attempts: Maximum number of retry attempts
+
+    Returns:
+        List of categorized claims with format:
+        [{"id": int, "claim": str, "category": str}, ...]
+        Returns empty list if categorization fails.
+    """
+    print("Categorizing claims...")
+    n_attempts = max_attempts
+
+    while n_attempts > 0:
+        n_attempts -= 1
+        async with semaphore:
+            response = await client.responses.create(
+                model=model,
+                input=[{"role": "system",
+                        "content": "You are a biomedical claim categorizer. You analyze scientific claims and classify them into predefined categories based on their content. Be precise and consistent in your categorizations."},
+                       {"role": "developer",
+                        "content": """
+Instructions:
+- Read the JSON format claim list provided by the user.
+- Categorize each claim into ONE of the following categories:
+  1. "role" - The biological role, function, or identity of the gene (e.g., "Gene X acts as a transcription factor", "Gene X is a key regulator of Z", "Gene W functions as a kinase")
+  2. "context" - Experimental or biological context, conditions, or settings, including context-specific role (e.g., "during embryonic development", "in the adult hippocampus", "under hypoxic conditions", "in cancer cells")
+  3. "mechanism" - Molecular or cellular mechanisms, interactions, or processes (e.g., "activates Wnt signaling pathway", "interacts with Beta-catenin", "regulates gene expression through chromatin remodeling", "phosphorylates target protein")
+  4. "outcome" - Downstream effects, phenotypic consequences, or other observations (e.g., "promotes neuronal differentiation", "leads to apoptosis", "results in increased cell proliferation")
+  5. "other" - Claims that don't fit any of the above categories or are primarily methodological, background information, etc.
+- Preserve the original claim text and IDs exactly.
+- Return the results as a JSON array with the following format:
+[
+    {
+        "id": 1,
+        "claim": "original claim text",
+        "category": "role"
+    },
+    {
+        "id": 2,
+        "claim": "original claim text",
+        "category": "mechanism"
+    }
+]
+- Return an empty JSON array [] if no claims are provided or the input is blank.
+- Ensure each claim is assigned exactly one category.
+                        """},
+                       {"role": "user",
+                        "content": [
+                            {"type": "input_text",
+                                "text": "Categorize the following claims:"},
+                            {"type": "input_text",
+                                "text": json.dumps(final_claims)}
+                        ]
+                        }]
+            )
+
+        categorized_claims = json.loads(response.output_text)
+
+        async with tracker_lock:
+            tracker.update(response.usage)
+
+        # Validate output format
+        try:
+            jsonschema.validate(instance=categorized_claims,
+                                schema=CATEGORY_SCHEMA)
+        except jsonschema.exceptions.ValidationError:
+            continue
+
+        # Check if ids are sequential and match input
+        if not has_sequential_ids(categorized_claims):
+            continue
+
+        # Check if output length matches input length
+        if len(final_claims) != len(categorized_claims):
+            continue
+
+        return categorized_claims
+
+    print("Failed to categorize claims after all attempts")
+    return []
+
+
+async def generate_brief_from_claims(
+    categorized_claims: list,
+    paper_id: str,
+    client: AsyncOpenAI,
+    semaphore: asyncio.Semaphore,
+    tracker: GPTUsageTracker,
+    tracker_lock: asyncio.Lock,
+    model: str = "gpt-5-mini"
+) -> tuple:
+    """
+    Process categorized claims to extract role claims and generate a brief summary.
+
+    Args:
+        categorized_claims: List of claim dictionaries with format [{"id": int, "claim": str, "category": str}, ...]
+        paper_id: Identifier for the paper
+        client: AsyncOpenAI client instance
+        semaphore: Semaphore for rate limiting
+        tracker: GPT usage tracker
+        tracker_lock: Lock for thread-safe tracker updates
+        model: GPT model to use
+
+    Returns:
+        Tuple of:
+        - role_claims_list: List of {"claim": str, "paper": str} for role claims
+        - brief_summary: 1-2 sentence brief from context/mechanism/outcome claims (empty string if none)
+    """
+    # Step 1: Extract role claims
+    role_claims_list = []
+    for claim_dict in categorized_claims:
+        if claim_dict.get("category") == "role":
+            role_claims_list.append({
+                "claim": claim_dict.get("claim", ""),
+                "paper": str(paper_id)
+            })
+
+    # Step 2: Filter synthesis claims (context, mechanism, outcome)
+    synthesis_claims = [
+        claim_dict for claim_dict in categorized_claims
+        if claim_dict.get("category") in ["context", "mechanism", "outcome"]
+    ]
+
+    # If no synthesis claims, return empty brief
+    if len(synthesis_claims) == 0:
+        return role_claims_list, ""
+
+    # Step 3: Generate brief from synthesis claims
+    print(f"Generating brief for paper {paper_id}...")
+
+    async with semaphore:
+        response = await client.responses.create(
+            model=model,
+            input=[{"role": "system",
+                    "content": "You are a biomedical synthesis writer. You create concise, flowing summaries from categorized scientific claims. Focus on the logical flow and main points rather than exhaustive coverage."},
+                   {"role": "developer",
+                    "content": """
+Instructions:
+- Read the provided JSON array of claims, each with a category ("context", "mechanism", or "outcome").
+- Synthesize these claims into a brief, coherent summary of 1-2 sentences.
+- Follow this logical flow when possible:
+  1. Context: biological/experimental setting or conditions
+  2. Mechanism: molecular/cellular processes or interactions
+  3. Outcome: downstream effects or consequences
+- Be selective and recapitulative - capture the main point rather than listing every detail.
+- Ignore Assay/protocol detail, long gene lists, Over-precise numbers
+- Write in clear, flowing prose without bullet points or section headers.
+- Use strong causal verbs only if explicitly supported by the claims.
+- If the claims are insufficient to form a coherent narrative, generate a descriptive brief that covers key information.
+- Control total word count under 50 words, and the mechanism part can be very concise (1-2 key steps), under 20 words.
+- Return ONLY the 1-2 sentence brief as plain text (no JSON, no quotes).
+                    """},
+                   {"role": "user",
+                    "content": [
+                        {"type": "input_text",
+                            "text": "Generate a brief summary from the following claims:"},
+                        {"type": "input_text",
+                            "text": json.dumps(synthesis_claims)}
+                    ]
+                    }]
+        )
+
+    async with tracker_lock:
+        tracker.update(response.usage)
+
+    brief = response.output_text.strip()
+
+    return role_claims_list, brief
+
+
+async def generate_brief_from_summary(
+    summary: str,
+    prompt_paramters: dict,
+    tracker: GPTUsageTracker,
+    tracker_lock: asyncio.Lock,
+    semaphore: asyncio.Semaphore,
+    model: str = "gpt-5-mini"
+) -> str:
+    """
+    Generate a brief summary from an article summary about gene role and functions.
+
+    Args:
+        summary: Article summary text about gene role and functions
+        prompt_paramters: Dictionary with g_insert, ct_insert, and client
+        tracker: GPT usage tracker
+        tracker_lock: Lock for thread-safe tracker updates
+        semaphore: Semaphore for rate limiting
+        model: GPT model to use
+
+    Returns:
+        Brief summary string (less than 40 words) following role(context) -> mechanism -> outcome flow
+        Returns empty string if summary is empty or None
+    """
+    # Return empty string if summary is empty/None
+    if not summary:
+        return ""
+
+    gene = prompt_paramters["g_insert"]
+    cell_type = prompt_paramters["ct_insert"]
+    client = prompt_paramters["client"]
+
+    async with semaphore:
+        response = await client.responses.create(
+            model=model,
+            input=[{"role": "system",
+                    "content": "You are a biomedical synthesis writer. You create concise, flowing summaries from scientific texts. Focus on capturing the essential narrative in minimal words."},
+                   {"role": "developer",
+                    "content": f"""
+Instructions:
+- Read the provided article summary about {gene} role and functions in {cell_type}.
+- Shorten it to a brief summary of less than 40 words.
+- Follow this logical flow when supported:
+  1. Gene Role (including context): biological role, function, or identity in specific settings
+  2. Mechanism: molecular/cellular processes (be very concise, 1-2 key steps, indirect steps are ommittable, under 20 words)
+  3. Outcome: downstream effects or consequences
+- Be selective and recapitulative - capture the main point rather than listing every detail.
+- Ignore Assay/protocol details, long gene lists, Over-precise numbers
+- Use strong causal verbs only if explicitly supported by the text.
+- Write in clear, flowing prose without bullet points or section headers.
+- If the summary is insufficient to form a coherent narrative, generate a descriptive brief that covers key information.
+- Return ONLY the brief summary as plain text (no JSON, no quotes).
+                    """},
+                   {"role": "user",
+                    "content": [
+                        {"type": "input_text",
+                            "text": "Generate a brief summary from the following article summary:"},
+                        {"type": "input_text",
+                            "text": summary}
+                    ]
+                    }]
+        )
+
+    async with tracker_lock:
+        tracker.update(response.usage)
+
+    brief = response.output_text.strip()
+
+    return brief
+
+
+async def generate_synopsis_from_briefs(
+    briefs: list,
+    prompt_paramters: dict,
+    tracker: GPTUsageTracker,
+    tracker_lock: asyncio.Lock,
+    semaphore: asyncio.Semaphore,
+    model: str = "gpt-5-mini"
+) -> str:
+    """
+    Synthesize multiple briefs into a coherent synopsis with in-text citations.
+
+    Args:
+        briefs: List of brief dictionaries with format [{"id": str, "brief": str}, ...]
+        prompt_paramters: Dictionary with g_insert, ct_insert, and client
+        tracker: GPT usage tracker
+        tracker_lock: Lock for thread-safe tracker updates
+        semaphore: Semaphore for rate limiting
+        model: GPT model to use
+
+    Returns:
+        Synopsis paragraph with in-text citations (e.g., [1][2])
+        Returns empty string if briefs is empty
+    """
+    # Return empty string if briefs is empty
+    if not briefs:
+        return ""
+
+    gene = prompt_paramters["g_insert"]
+    cell_type = prompt_paramters["ct_insert"]
+    client = prompt_paramters["client"]
+
+    async with semaphore:
+        response = await client.responses.create(
+            model=model,
+            input=[{"role": "system",
+                    "content": f"You are a biomedical synthesis writer. You synthesize multiple brief summaries about {gene} in {cell_type} into a coherent synopsis with proper citations. Use the original IDs provided for citations."},
+                   {"role": "developer",
+                    "content": f"""
+Definition of core role:
+- A gene’s core role is its most general, context-robust function—the high-level biological job it performs that holds across multiple studies/models.
+Instructions:
+- Read the provided JSON array of brief summaries. Each has an "id" field (use this exact ID for citations) and "brief" text.
+- Structure the synopsis as follows:
+  1. CORE ROLES: First, identify and describe the context-agnostic CORE ROLES of {gene} that appear across multiple briefs. Synthesize these into 1-2 sentences. Do not mention contexts or mechanisms.
+  2. SPECIFIC CONTEXTS: Then present brief-specific information, grouping by unique roles or contexts when applicable.
+- Follow this logical flow within each section: role/context → mechanism → outcome.
+- Use in-text citations in square brackets at the end of each sentence:
+  - Single citation: [1]
+  - Multiple citations supporting same sentence: side-by-side like [1][2][3]
+  - Use the EXACT "id" value from the input JSON
+- If sources disagree, state conflicting claims in separate sentences with their own citations.
+- Use strong causal verbs ONLY if explicitly supported; otherwise use weaker wording.
+- Write as flowing prose (no bullet points, no section headers).
+- Return ONLY the synopsis paragraph as plain text (no JSON, no quotes).
+- If NO valid briefs provided, return an empty string.
+                    """},
+                   {"role": "user",
+                    "content": [
+                        {"type": "input_text",
+                         "text": f"Synthesize the following briefs about {gene} in {cell_type} into a synopsis with citations:"},
+                        {"type": "input_text",
+                         "text": json.dumps(briefs)}
+                    ]
+                    }]
+        )
+
+    async with tracker_lock:
+        tracker.update(response.usage)
+
+    synopsis = response.output_text.strip()
+
+    return synopsis
 
 
 async def generate_synopsis(summaries: list, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):

@@ -220,6 +220,21 @@ def reformat_citation(citation: str) -> str:
 
 
 def format_synopsis(synopsis: str, papers_to_cite: list):
+    """
+    Format a synopsis by renumbering citations and generating bibliography.
+    
+    Steps:
+    1. Renumber citations sequentially (1, 2, 3...) based on first occurrence in text
+    2. Reformat multi-citation blocks (e.g., [1][2] -> [1, 2])
+    3. Generate bibliography sorted by citation order and extract PMIDs
+    
+    Args:
+        synopsis: The synopsis text containing in-text citations in square brackets
+        papers_to_cite: List of paper dicts with 'id' (internal ID), 'pmid', and 'citation' fields
+    
+    Returns:
+        Dict with formatted 'synopsis', 'bibliography' (APA format with IDs), and 'pmids' list
+    """
     # re-sort the citations
     citation_indices = re.findall("\\[([0-9]+)\\]", synopsis)
     citation_indices = [int(i) for i in citation_indices]

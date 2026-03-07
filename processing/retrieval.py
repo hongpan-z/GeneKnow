@@ -370,6 +370,8 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
         # None return indicates that no paragraph can be extracted (not full text)
         if passage_df is not None:
             n_paper_reviewed += 1
+            # Assign sequential internal ID for citation reference
+            paper["id"] = n_paper_reviewed
             papers_to_review.append(paper)
             passage_df_list.append(passage_df)
             print(
