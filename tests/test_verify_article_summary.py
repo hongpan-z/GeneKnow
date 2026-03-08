@@ -10,7 +10,7 @@ import asyncio
 import pandas as pd
 from unittest.mock import AsyncMock, MagicMock, patch, call
 
-from GeneKnow.llm.prompts import verify_article_summary
+from geneknow.llm.prompts import verify_article_summary
 
 
 class TestVerifyArticleSummary:

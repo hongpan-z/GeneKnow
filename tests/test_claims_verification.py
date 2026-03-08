@@ -7,7 +7,7 @@ import asyncio
 import pandas as pd
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from GeneKnow.llm.prompts import (
+from geneknow.llm.prompts import (
     verify_claims_against_passage,
     verify_claims_against_passages
 )

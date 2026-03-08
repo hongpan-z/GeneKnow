@@ -6,7 +6,7 @@ import json
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from GeneKnow.llm.prompts import remove_unsupported_claims, modify_claims
+from geneknow.llm.prompts import remove_unsupported_claims, modify_claims
 
 
 class TestRemoveUnsupportedClaims:

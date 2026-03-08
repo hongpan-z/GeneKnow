@@ -6,7 +6,7 @@ import json
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from GeneKnow.llm.prompts import extract_claims, CLAIM_SCHEMA
+from geneknow.llm.prompts import extract_claims, CLAIM_SCHEMA
 
 
 class TestExtractClaims:

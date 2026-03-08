@@ -6,7 +6,7 @@ making it straightforward to test.
 """
 import pytest
 
-from GeneKnow.llm.prompts import classify_claims
+from geneknow.llm.prompts import classify_claims
 
 
 class TestClassifyClaims:
