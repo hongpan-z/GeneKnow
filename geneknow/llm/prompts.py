@@ -101,7 +101,7 @@ Instructions:
 - Structure logically when supported (biological role & setting → molecular mechanism → downstream cellular consequences → system-level outcome).
 - Interpret the text literally, and do not add, assume or generalize beyond the passage. (e.g. do not add context or conditions that were not explicitly mentioned in the original text.)
 - Output plain text only.
-- If methods/figure legend only, or no {gene}-{cell_type} relationship, respond: no function revealed
+- If the passage is methods/figure legend/references, or no {gene}-{cell_type} relationship, respond: no function revealed
                     """},
                    {"role": "user",
                     "content": [

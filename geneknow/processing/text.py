@@ -83,42 +83,94 @@ def count_words(text: str):
 
 
 def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title"), upper_limit=500, lower_limit=20):
+    # Section markers for content filtering (local variables)
+    start_markers = {"introduction", "abstract"}
+    end_markers = {
+        "methods", "materials and methods", "references",
+        "acknowledgements", "acknowledgments", "additional information",
+        "supplementary information", "supplementary data",
+        "supplementary materials", "data availability", "author contributions",
+        "competing interests", "ethics declarations", "rights and permissions",
+        "about this article", "footnotes"
+    }
+
+    # State constants
+    BEFORE_START = 0
+    IN_CONTENT = 1
+    AFTER_END = 2
+
+    state = BEFORE_START
+    start_marker_found = False
+
     soft_cap = 1.1
     soup = BeautifulSoup(xml_text, "lxml-xml")
     paragraphs = []
 
-    soup = BeautifulSoup(xml_text, "lxml-xml")
-    paragraphs = []
-    for tag in tags:
-        for element in soup.find_all(tag):
-            # skip this element if it is inside any < fig > container
-            if element.find_parent("fig") is not None:
-                continue
-            # Check if this element has any *descendant* that is ALSO in `tags`.
-            # If yes, then this element is a container (not a leaf); skip it.
-            has_paragraph_descendant = False
-            for child in element.find_all():
-                # skip self
-                if child is element:
+    # Process elements in document order (not tag-by-tag)
+    # This ensures we encounter section headers before their content
+    for element in soup.find_all(tags):
+        # Get element text for marker checking
+        element_text = element.get_text(" ", strip=True).lower()
+
+        # Check for start markers
+        if state == BEFORE_START:
+            if element_text in start_markers:
+                state = IN_CONTENT
+                start_marker_found = True
+                continue  # Skip the header itself
+            else:
+                # If start marker not found yet, check if we should skip
+                # We only skip if start_marker_found is True
+                if start_marker_found:
                     continue
-                if child.name in tags:
-                    has_paragraph_descendant = True
-                    break
+                # If start marker never found, don't skip anything
 
-            if has_paragraph_descendant:
-                continue  # not a bottom-layer paragraph
+        # Check for end markers
+        if state == IN_CONTENT:
+            if element_text in end_markers:
+                state = AFTER_END
+                break  # Stop processing entirely
 
-            # Otherwise, this element is a "leaf paragraph": extract its text
-            para = element.get_text(" ", strip=True)
-            if para:
-                paragraph_size = count_words(para)
-                if paragraph_size <= upper_limit and paragraph_size >= lower_limit:
-                    paragraphs.append(para)
-                elif paragraph_size > upper_limit:
-                    target_Nchunk = paragraph_size//upper_limit + 1
-                    target_chunk_size = paragraph_size//target_Nchunk
-                    max_chunk_size = int(target_chunk_size * soft_cap)
-                    paragraphs += _split_into_chunks(para, max_chunk_size)
+        # Only process content when in IN_CONTENT state
+        # or when no start marker was ever found (process everything)
+        if state == AFTER_END:
+            break
+
+        if state == BEFORE_START and not start_marker_found:
+            # No start marker found yet, process normally (don't skip)
+            pass
+        elif state != IN_CONTENT:
+            continue
+
+        # skip this element if it is inside any <fig> container
+        if element.find_parent("fig") is not None:
+            continue
+
+        # Check if this element has any *descendant* that is ALSO in `tags`.
+        # If yes, then this element is a container (not a leaf); skip it.
+        has_paragraph_descendant = False
+        for child in element.find_all():
+            # skip self
+            if child is element:
+                continue
+            if child.name in tags:
+                has_paragraph_descendant = True
+                break
+
+        if has_paragraph_descendant:
+            continue  # not a bottom-layer paragraph
+
+        # Otherwise, this element is a "leaf paragraph": extract its text
+        para = element.get_text(" ", strip=True)
+        if para:
+            paragraph_size = count_words(para)
+            if paragraph_size <= upper_limit and paragraph_size >= lower_limit:
+                paragraphs.append(para)
+            elif paragraph_size > upper_limit:
+                target_Nchunk = paragraph_size//upper_limit + 1
+                target_chunk_size = paragraph_size//target_Nchunk
+                max_chunk_size = int(target_chunk_size * soft_cap)
+                paragraphs += _split_into_chunks(para, max_chunk_size)
 
     return paragraphs
 
@@ -194,11 +246,13 @@ def reformat_citation(citation: str) -> str:
         group: a list of consecutive integer
         c_elements: a list of strings that are used for final citation (e.g. 1, 1-3)
         '''
-        if len(group) == 1:
+        if len(group) == 0:
+            return
+        elif len(group) == 1:
             tmp = str(group[0])
-        if len(group) == 2:
+        elif len(group) == 2:
             tmp = str(group[0]) + "," + str(group[1])
-        if len(group) > 2:
+        else:
             tmp = str(group[0]) + "-" + str(group[-1])
 
         return (c_elements.append(tmp))
