@@ -84,9 +84,10 @@ def count_words(text: str):
 
 def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title"), upper_limit=500, lower_limit=20):
     # Section markers for content filtering (local variables)
-    start_markers = {"introduction", "abstract"}
-    end_markers = {
-        "methods", "materials and methods", "references",
+    start_markers = {"introduction", "background", "abstract", "summary", "results", "results and discussion",
+                     "results and interpretation", "findings", "main findings", "discussion", "conclusions"}
+    stop_markers = {
+        "methods", "experimental procedures", "materials and methods", "references",
         "acknowledgements", "acknowledgments", "additional information",
         "supplementary information", "supplementary data",
         "supplementary materials", "data availability", "author contributions",
@@ -95,51 +96,40 @@ def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title")
     }
 
     # State constants
-    BEFORE_START = 0
-    IN_CONTENT = 1
-    AFTER_END = 2
-
-    state = BEFORE_START
-    start_marker_found = False
+    EXTRACTING = 1
+    SKIPPING = 2
 
     soft_cap = 1.1
     soup = BeautifulSoup(xml_text, "lxml-xml")
     paragraphs = []
 
+    elements = soup.find_all(tags)
+
+    # Pre-scan: check if any start_marker exists in the document
+    has_start_marker = any(
+        e.get_text(" ", strip=True).lower() in start_markers for e in elements
+    )
+    # If no start markers found, extract from beginning; otherwise wait for first start marker
+    state = SKIPPING if has_start_marker else EXTRACTING
+
     # Process elements in document order (not tag-by-tag)
     # This ensures we encounter section headers before their content
-    for element in soup.find_all(tags):
+    for element in elements:
         # Get element text for marker checking
         element_text = element.get_text(" ", strip=True).lower()
 
-        # Check for start markers
-        if state == BEFORE_START:
-            if element_text in start_markers:
-                state = IN_CONTENT
-                start_marker_found = True
-                continue  # Skip the header itself
-            else:
-                # If start marker not found yet, check if we should skip
-                # We only skip if start_marker_found is True
-                if start_marker_found:
-                    continue
-                # If start marker never found, don't skip anything
+        # Check for start markers - resume/start extraction
+        if element_text in start_markers:
+            state = EXTRACTING
+            continue  # Skip the header itself
 
-        # Check for end markers
-        if state == IN_CONTENT:
-            if element_text in end_markers:
-                state = AFTER_END
-                break  # Stop processing entirely
+        # Check for stop markers - pause extraction
+        if state == EXTRACTING and element_text in stop_markers:
+            state = SKIPPING
+            continue  # Skip the header itself
 
-        # Only process content when in IN_CONTENT state
-        # or when no start marker was ever found (process everything)
-        if state == AFTER_END:
-            break
-
-        if state == BEFORE_START and not start_marker_found:
-            # No start marker found yet, process normally (don't skip)
-            pass
-        elif state != IN_CONTENT:
+        # Skip content when not extracting
+        if state != EXTRACTING:
             continue
 
         # skip this element if it is inside any <fig> container
@@ -276,16 +266,16 @@ def reformat_citation(citation: str) -> str:
 def format_synopsis(synopsis: str, papers_to_cite: list):
     """
     Format a synopsis by renumbering citations and generating bibliography.
-    
+
     Steps:
     1. Renumber citations sequentially (1, 2, 3...) based on first occurrence in text
     2. Reformat multi-citation blocks (e.g., [1][2] -> [1, 2])
     3. Generate bibliography sorted by citation order and extract PMIDs
-    
+
     Args:
         synopsis: The synopsis text containing in-text citations in square brackets
         papers_to_cite: List of paper dicts with 'id' (internal ID), 'pmid', and 'citation' fields
-    
+
     Returns:
         Dict with formatted 'synopsis', 'bibliography' (APA format with IDs), and 'pmids' list
     """

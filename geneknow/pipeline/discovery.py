@@ -163,12 +163,12 @@ async def async_discover(args, locks_dict, search_dispatch):
             # generate brief from verified summary
             print(f"[PMID {paper['pmid']}] Generating brief...")
             try:
-                brief = await generate_brief_from_summary(
+                brief_obj = await generate_brief_from_summary(
                     veri_summary, prompt_paramters, tracker, tracker_lock, openai_semaphore, model=model_used)
             except Exception as e:
-                brief = ""
+                brief_obj = {}
 
-            return {"pmid": paper["pmid"], "summary": veri_summary, "brief": brief, "note": ""}
+            return {"pmid": paper["pmid"], "summary": veri_summary, "brief": brief_obj, "note": ""}
 
         # verified_article_summaries has the same length as papers_to_review
         verified_article_summaries = await asyncio.gather(*(review_the_paper(papers_to_review[i], passage_df_list[i], args, openai_semaphore) for i in range(len(papers_to_review))), return_exceptions=True)
@@ -199,10 +199,21 @@ async def async_discover(args, locks_dict, search_dispatch):
         structured_briefs = []
         for i, summary_dict in enumerate(verified_article_summaries):
             if isinstance(summary_dict, dict) and summary_dict.get("brief"):
-                structured_briefs.append({
-                    "id": str(papers_to_review[i]["id"]),
-                    "brief": summary_dict["brief"]
-                })
+                brief_obj = summary_dict["brief"]
+                # Handle both old string format and new dict format
+                if isinstance(brief_obj, dict) and brief_obj.get("brief"):
+                    structured_briefs.append({
+                        "id": str(papers_to_review[i]["id"]),
+                        "type": brief_obj.get("type", "factual"),
+                        "brief": brief_obj["brief"]
+                    })
+                elif isinstance(brief_obj, str) and brief_obj:
+                    # Backward compatibility: old string format
+                    structured_briefs.append({
+                        "id": str(papers_to_review[i]["id"]),
+                        "type": "factual",
+                        "brief": brief_obj
+                    })
 
         # Generate synopsis from briefs
         print("Generating synopsis from briefs...")

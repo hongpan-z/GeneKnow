@@ -3,7 +3,7 @@ from geneknow.api.europepmc import get_metadata_from_europepmc
 import asyncio
 
 
-async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=20):
+async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50):
     """
     Search papers via PUBMED API and return a list of metadata dicts:
     [

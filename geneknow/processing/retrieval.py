@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from geneknow.processing.text import extract_paragraphs_from_xml
-from geneknow.api.europepmc import get_fulltext_from_europepmc
+from geneknow.api.europepmc import download_europepmc_xml
 
 
 # Constants for token replacement
@@ -298,7 +298,8 @@ def get_evidence_passages(
     # Extract passages from XML
     corpus = extract_paragraphs_from_xml(xml_full_text, upper_limit=500)
 
-    if len(corpus) == 0:
+    # Reject if only abstract (1 paragraph) - not full text
+    if len(corpus) < 2:
         return None
 
     # Calculate joint relevance scores
@@ -350,7 +351,7 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
                 f"Already retrieved {max_papers} full text papers")
             break
 
-        full_text_return = await get_fulltext_from_europepmc(paper['pmcid'], europepmc_lock)
+        full_text_return = await download_europepmc_xml(paper['pmcid'], europepmc_lock)
         if full_text_return["note"] != "":
             print(note)
             note += full_text_return["note"]

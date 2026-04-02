@@ -144,7 +144,7 @@ def _extract_last_name(parts):
     return last_name, initials_parts
 
 
-async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=20):
+async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=50):
     """
     Search papers via Europe PMC RESTful API and return a list of metadata dicts:
     [
@@ -198,7 +198,7 @@ async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=20):
     return details
 
 
-async def get_fulltext_from_europepmc(pmcid, europepmc_lock):
+async def download_europepmc_xml(pmcid, europepmc_lock):
     """
     Retrieve full text of an open access paper from Europe PMC using PMID.
 

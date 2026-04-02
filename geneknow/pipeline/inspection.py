@@ -151,8 +151,10 @@ async def async_inspect(args, locks_dict):
         print(
             f"[PMID {target_pmid}] Verifying the article summary for {g_primary_name}...")
         try:
-            veri_summary = await verify_article_summary(
+            veri_result = await verify_article_summary(
                 article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, tracker_lock, semaphore, model=model_used)
+            # Unpack the tuple: (verified_summary, final_claims, revision_list)
+            veri_summary = veri_result[0]
         except Exception:
             await early_cancel(project_dir, g_primary_name,
                                "An error occurred while verifying the summary.",
