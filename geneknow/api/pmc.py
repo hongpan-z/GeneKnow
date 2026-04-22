@@ -6,93 +6,80 @@ Downloads the latest version of a paper's XML from PMC Open Access via HTTPS.
 Can be used as a module or from the command line.
 
 Example usage:
-    python pmc_downloader.py PMC12855588
+    python pmc.py PMC12855588
     
 As a module:
-    from pmc_downloader import download_pmc_xml
-    xml_content = download_pmc_xml("PMC12855588")
+    from geneknow.api.pmc import download_pmc_xml
+    import asyncio
+    pmc_lock = asyncio.Lock()
+    result = await download_pmc_xml("PMC12855588", pmc_lock)
+    xml_content = result["xml_text"]
 """
 
 import sys
 import re
 import requests
-from typing import Optional
-
-
-class PMCDownloadError(Exception):
-    """Base exception for PMC download errors."""
-    pass
-
-
-class InvalidPMCIDError(PMCDownloadError):
-    """Raised when PMCID format is invalid."""
-    pass
-
-
-class ArticleNotFoundError(PMCDownloadError):
-    """Raised when article is not found on PMC."""
-    pass
-
-
-class DownloadError(PMCDownloadError):
-    """Raised when download fails due to network or server error."""
-    pass
+import asyncio
 
 
 def validate_pmcid(pmcid: str) -> str:
     """
     Validate PMCID format.
-    
+
     Args:
         pmcid: The PMCID to validate (e.g., "PMC12855588")
-        
+
     Returns:
         The validated PMCID string
-        
+
     Raises:
-        InvalidPMCIDError: If PMCID format is invalid
+        ValueError: If PMCID format is invalid
     """
     if not isinstance(pmcid, str):
-        raise InvalidPMCIDError(f"PMCID must be a string, got {type(pmcid).__name__}")
-    
+        raise ValueError(f"PMCID must be a string, got {type(pmcid).__name__}")
+
     pmcid = pmcid.strip()
-    
+
     if not pmcid.startswith("PMC"):
-        raise InvalidPMCIDError(f"PMCID must start with 'PMC', got: {pmcid}")
-    
+        raise ValueError(f"PMCID must start with 'PMC', got: {pmcid}")
+
     # Check format: PMC followed by digits
     if not re.match(r'^PMC\d+$', pmcid):
-        raise InvalidPMCIDError(f"Invalid PMCID format. Expected 'PMC' followed by digits, got: {pmcid}")
-    
+        raise ValueError(
+            f"Invalid PMCID format. Expected 'PMC' followed by digits, got: {pmcid}")
+
     return pmcid
 
 
-def get_latest_version(pmcid: str, timeout: int = 10) -> int:
+async def get_latest_version(pmcid: str, pmc_lock, timeout: int = 10) -> int:
     """
     Discover the latest available version for a PMCID by checking sequentially.
-    
+
     Args:
         pmcid: Validated PMCID (e.g., "PMC12855588")
+        pmc_lock: Async lock for concurrency control
         timeout: HTTP timeout in seconds
-        
+
     Returns:
         The latest version number (1, 2, 3, etc.)
-        
+
     Raises:
-        ArticleNotFoundError: If no versions exist for this PMCID
-        DownloadError: If network or server error occurs
+        Exception: If no versions exist for this PMCID or network error occurs
     """
     base_url = "https://pmc-oa-opendata.s3.amazonaws.com"
-    
+
     version = 1
     latest_found = None
-    
+
     while True:
         url = f"{base_url}/{pmcid}.{version}/{pmcid}.{version}.xml"
-        
+
         try:
-            response = requests.head(url, timeout=timeout, allow_redirects=True)
-            
+            async with pmc_lock:
+                response = requests.head(
+                    url, timeout=timeout, allow_redirects=True)
+                await asyncio.sleep(0.05)
+
             if response.status_code == 200:
                 # Version exists, continue checking
                 latest_found = version
@@ -101,7 +88,7 @@ def get_latest_version(pmcid: str, timeout: int = 10) -> int:
                 # Version doesn't exist
                 if latest_found is None and version == 1:
                     # No versions found at all
-                    raise ArticleNotFoundError(
+                    raise Exception(
                         f"Article {pmcid} not found in PMC Open Access dataset"
                     )
                 else:
@@ -109,89 +96,99 @@ def get_latest_version(pmcid: str, timeout: int = 10) -> int:
                     break
             else:
                 # Other HTTP error
-                raise DownloadError(
+                if latest_found is not None:
+                    return latest_found
+                raise Exception(
                     f"HTTP {response.status_code} error checking version {version} for {pmcid}"
                 )
-                
-        except requests.exceptions.Timeout:
-            raise DownloadError(f"Timeout ({timeout}s) checking version {version} for {pmcid}")
-        except requests.exceptions.ConnectionError as e:
-            raise DownloadError(f"Connection error checking version {version} for {pmcid}: {e}")
-        except requests.exceptions.RequestException as e:
-            raise DownloadError(f"Request error checking version {version} for {pmcid}: {e}")
-    
+
+        except (requests.exceptions.Timeout,
+                requests.exceptions.ConnectionError,
+                requests.exceptions.RequestException) as e:
+            if latest_found is not None:
+                return latest_found
+            raise Exception(
+                f"Error checking version {version} for {pmcid}: {e}")
+
     return latest_found
 
 
-def download_pmc_xml(pmcid: str, timeout: int = 10) -> str:
+async def download_pmc_xml(pmcid: str, pmc_lock, timeout: int = 10) -> dict:
     """
     Download the latest version of a paper's XML from PMC Open Access.
-    
+
     Args:
         pmcid: The PMCID (e.g., "PMC12855588"). Must start with "PMC".
+        pmc_lock: Async lock for concurrency control
         timeout: HTTP timeout in seconds (default: 10)
-        
+
     Returns:
-        Raw XML content as a string
-        
-    Raises:
-        InvalidPMCIDError: If PMCID format is invalid
-        ArticleNotFoundError: If article not found on PMC
-        DownloadError: If download fails due to network/server error
-        
+        Dict with keys:
+            - "xml_text": The XML content or error message
+            - "note": Empty string on success, error message on failure
+
     Example:
-        >>> xml_content = download_pmc_xml("PMC12855588")
-        >>> print(xml_content[:100])  # Print first 100 characters
+        >>> pmc_lock = asyncio.Lock()
+        >>> result = await download_pmc_xml("PMC12855588", pmc_lock)
+        >>> print(result["xml_text"][:100])  # Print first 100 characters
     """
     # Validate PMCID
     validated_pmcid = validate_pmcid(pmcid)
-    
+
     # Discover latest version
-    latest_version = get_latest_version(validated_pmcid, timeout)
-    
+    try:
+        latest_version = await get_latest_version(validated_pmcid, pmc_lock, timeout)
+    except Exception as e:
+        error_msg = f"Request full text failed for {validated_pmcid}:{e}"
+        return {"xml_text": error_msg, "note": error_msg + "\n"}
+
     # Construct download URL
     base_url = "https://pmc-oa-opendata.s3.amazonaws.com"
     download_url = f"{base_url}/{validated_pmcid}.{latest_version}/{validated_pmcid}.{latest_version}.xml"
-    
+
     # Download XML
     try:
-        response = requests.get(download_url, timeout=timeout)
-        response.raise_for_status()
-        return response.text
-        
-    except requests.exceptions.Timeout:
-        raise DownloadError(f"Timeout ({timeout}s) downloading {validated_pmcid} version {latest_version}")
-    except requests.exceptions.HTTPError as e:
-        raise DownloadError(f"HTTP error downloading {validated_pmcid}: {e}")
-    except requests.exceptions.ConnectionError as e:
-        raise DownloadError(f"Connection error downloading {validated_pmcid}: {e}")
+        async with pmc_lock:
+            response = requests.get(download_url, timeout=timeout)
+            await asyncio.sleep(0.05)
+
+        if response.status_code == 200 and response.text.strip():
+            return {"xml_text": response.text, "note": ""}
+        else:
+            return {
+                "xml_text": f"No full text available for {validated_pmcid}.",
+                "note": f"No full text available for {validated_pmcid}.\n"
+            }
+
     except requests.exceptions.RequestException as e:
-        raise DownloadError(f"Download failed for {validated_pmcid}: {e}")
+        error_msg = f"Request full text failed for {validated_pmcid}:{e}"
+        return {"xml_text": error_msg, "note": error_msg + "\n"}
 
 
 def main():
     """Command-line interface for downloading PMC XML."""
     if len(sys.argv) != 2:
-        print("Usage: python pmc_downloader.py <PMCID>", file=sys.stderr)
-        print("Example: python pmc_downloader.py PMC12855588", file=sys.stderr)
+        print("Usage: python pmc.py <PMCID>", file=sys.stderr)
+        print("Example: python pmc.py PMC12855588", file=sys.stderr)
         sys.exit(1)
-    
+
     pmcid = sys.argv[1]
-    
+
+    # Create a lock for CLI usage
+    pmc_lock = asyncio.Lock()
+
     try:
-        xml_content = download_pmc_xml(pmcid)
-        print(xml_content)
-    except InvalidPMCIDError as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
-    except ArticleNotFoundError as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
-    except DownloadError as e:
-        print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+        result = asyncio.run(download_pmc_xml(pmcid, pmc_lock))
+
+        if result["note"]:
+            print(f"Error: {result['note']}", file=sys.stderr)
+            sys.exit(1)
+
+        print(result["xml_text"])
+
     except Exception as e:
-        print(f"Unexpected error: {e}", file=sys.stderr)
+        # Catch validation and version discovery errors
+        print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 
 

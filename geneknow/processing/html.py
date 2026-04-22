@@ -63,16 +63,6 @@ def _make_doi_link(ref: str) -> str:
     return re.sub(pattern, replace, ref)
 
 
-def _make_pmid_link(ref: str, pmid: str) -> str:
-    """Convert PMID: XXXX to hyperlink (only number clickable)."""
-    if pmid == "N/A":
-        return ref
-    pmid_pattern = rf'PMID:\s*{re.escape(pmid)}'
-    pmid_url = f"https://pubmed.ncbi.nlm.nih.gov/{html.escape(pmid)}/"
-    pmid_link = f'PMID: <a href="{pmid_url}" target="_blank">{html.escape(pmid)}</a>'
-    return re.sub(pmid_pattern, pmid_link, ref, flags=re.IGNORECASE)
-
-
 def _make_details_link(gene: str, pmid: str) -> str:
     """Create details link for a reference."""
     if pmid == "N/A":
@@ -94,7 +84,8 @@ def _normalize_references(references) -> list:
 
 
 def _gene_data_to_html_block(gene: str, summary: str, pmid_str: str,
-                             references: list, note: str) -> str:
+                             references: list, note: str,
+                             citations_map: dict = None) -> str:
     """Convert gene data to HTML block.
 
     Args:
@@ -103,35 +94,44 @@ def _gene_data_to_html_block(gene: str, summary: str, pmid_str: str,
         pmid_str: PMID string (newline-separated)
         references: List of reference strings
         note: Note text (optional)
+        citations_map: Optional dict mapping PMID -> num_citations
 
     Returns:
         HTML block string for the gene
     """
     gene_escaped = html.escape(str(gene))
     summary_escaped = html.escape(str(summary))
+    citations_map = citations_map or {}
 
     # Parse PMIDs (newline-separated)
     pmids = [p.strip() for p in str(pmid_str).split("\n") if p.strip()]
-
-    # Combine references with PMIDs: "[1] reference text PMID: 12345"
-    refs_with_pmids = []
-    for i, ref in enumerate(references):
-        pmid = pmids[i] if i < len(pmids) else "N/A"
-        refs_with_pmids.append(f"{ref} PMID: {pmid}")
 
     # Convert references to HTML with hyperlinks (DOI, PMID, details)
     def process_reference(ref_text, idx):
         pmid = pmids[idx] if idx < len(pmids) else "N/A"
         # Escape HTML while preserving allowed formatting tags (<sup>, <i>, etc.)
-        # This prevents HTML injection while keeping gene/protein formatting
         escaped_ref = _escape_html_except_allowed(ref_text)
         ref_with_doi = _make_doi_link(escaped_ref)
-        ref_with_pmid = _make_pmid_link(ref_with_doi, pmid)
         details_link = _make_details_link(gene, pmid)
-        return f"<li>{ref_with_pmid} {details_link}</li>"
+
+        # Build PMID hyperlink
+        if pmid != "N/A":
+            pmid_url = f"https://pubmed.ncbi.nlm.nih.gov/{html.escape(pmid)}/"
+            pmid_link = f'<a href="{pmid_url}" target="_blank">{html.escape(pmid)}</a>'
+        else:
+            pmid_link = pmid
+
+        # Build citation line
+        num_citations = citations_map.get(pmid, "")
+        if num_citations:
+            citation_line = f'Cited by: <b>{html.escape(num_citations)}</b>  PMID: {pmid_link}  {details_link}'
+        else:
+            citation_line = f'PMID: {pmid_link}  {details_link}'
+
+        return f"<li>{ref_with_doi}<br>{citation_line}</li>"
 
     refs_list_html = "\n".join(
-        process_reference(r, i) for i, r in enumerate(refs_with_pmids)
+        process_reference(r, i) for i, r in enumerate(references)
     )
 
     # Handle optional Note field
@@ -160,12 +160,14 @@ def _gene_data_to_html_block(gene: str, summary: str, pmid_str: str,
         """
 
 
-def df_to_gene_blocks_html(df: pd.DataFrame, sort_by_gene: bool = True) -> str:
+def df_to_gene_blocks_html(df: pd.DataFrame, sort_by_gene: bool = True,
+                           citations_map: dict = None) -> str:
     """Convert a dataframe with Gene/Summary/PMID/References/Note into HTML blocks with dropdown references.
 
     Args:
         df: DataFrame with Gene, Summary, PMID, References (or Reference), Note columns
         sort_by_gene: If True (default), sort gene blocks alphabetically by gene name (case-insensitive)
+        citations_map: Optional dict mapping PMID -> num_citations
 
     Returns:
         Concatenated HTML blocks string
@@ -192,19 +194,22 @@ def df_to_gene_blocks_html(df: pd.DataFrame, sort_by_gene: bool = True) -> str:
             summary=str(row["Summary"]),
             pmid_str=pmid_str,
             references=refs,
-            note=note
+            note=note,
+            citations_map=citations_map
         )
         blocks.append(block)
 
     return "\n".join(blocks)
 
 
-def report_dicts_to_gene_blocks_html(report_dicts: list, sort_by_gene: bool = True) -> str:
+def report_dicts_to_gene_blocks_html(report_dicts: list, sort_by_gene: bool = True,
+                                     citations_map: dict = None) -> str:
     """Convert a list of report dictionaries to HTML blocks.
 
     Args:
         report_dicts: List of dictionaries with keys: Gene, Summary, PMID, References (or Reference), Note
         sort_by_gene: If True (default), sort gene blocks alphabetically by gene name (case-insensitive)
+        citations_map: Optional dict mapping PMID -> num_citations
 
     Returns:
         Concatenated HTML blocks string
@@ -226,7 +231,8 @@ def report_dicts_to_gene_blocks_html(report_dicts: list, sort_by_gene: bool = Tr
             summary=report_dict["Summary"],
             pmid_str=report_dict.get("PMID", ""),
             references=refs,
-            note=report_dict.get("Note", "")
+            note=report_dict.get("Note", ""),
+            citations_map=citations_map
         )
         blocks.append(block)
 
@@ -387,7 +393,8 @@ def generate_html_report(
     title: str = "GeneKnow Discover Report",
     csv_filename: str = "GeneKnow_report.csv",
     output_filename: str = "GeneKnow_report.html",
-    sort_by_gene: bool = True
+    sort_by_gene: bool = True,
+    citations_map: dict = None
 ) -> Path:
     """Generate HTML report from GeneKnow discover mode output.
 
@@ -410,7 +417,7 @@ def generate_html_report(
     if report_dicts is not None:
         # Generate HTML blocks directly from dictionaries
         gene_blocks_html = report_dicts_to_gene_blocks_html(
-            report_dicts, sort_by_gene=sort_by_gene)
+            report_dicts, sort_by_gene=sort_by_gene, citations_map=citations_map)
     else:
         # Fall back to CSV reading (backward compatibility)
         csv_path = project_dir / csv_filename
@@ -421,7 +428,7 @@ def generate_html_report(
         df = pd.read_csv(csv_path)
         df = df.fillna("")
         gene_blocks_html = df_to_gene_blocks_html(
-            df, sort_by_gene=sort_by_gene)
+            df, sort_by_gene=sort_by_gene, citations_map=citations_map)
 
     # Build full page
     page_html = build_report_html_page(
@@ -439,7 +446,8 @@ def _paper_data_to_html_block(
     reference: str,
     article_summary: str,
     passage_df,
-    note: str = ""
+    note: str = "",
+    num_citations: str = ""
 ) -> str:
     """Convert paper review data to HTML block.
 
@@ -450,6 +458,7 @@ def _paper_data_to_html_block(
         article_summary: Verified article summary
         passage_df: DataFrame with passage data (Text, Summary columns)
         note: Optional note/error message
+        num_citations: Optional citation count string
 
     Returns:
         HTML block string for the paper review
@@ -466,6 +475,11 @@ def _paper_data_to_html_block(
         _escape_html_except_allowed(str(reference)))
     summary_escaped = html.escape(str(article_summary))
     passage_count = len(passage_df) if passage_df is not None else 0
+
+    # Build citation line
+    citation_html = ""
+    if num_citations:
+        citation_html = f'<br><strong>Cited by:</strong> <b>{html.escape(num_citations)}</b>'
 
     # Build passage cards with dropdowns
     passage_cards = []
@@ -498,7 +512,7 @@ def _paper_data_to_html_block(
     <div class="paper-content">
       <div class="reference-box">
         <strong>Reference:</strong> {reference_with_links} <br>
-        <strong>PMID:</strong> {pmid_link}
+        <strong>PMID:</strong> {pmid_link}{citation_html}
       </div>
 
       <div class="metadata">
@@ -692,7 +706,8 @@ def generate_paper_html_report(
     article_summary: str,
     passage_df,
     output_path: Path,
-    note: str = ""
+    note: str = "",
+    num_citations: str = ""
 ) -> Path:
     """Generate HTML report for a single paper review.
 
@@ -704,6 +719,7 @@ def generate_paper_html_report(
         passage_df: DataFrame with passage data (Text, Summary columns)
         output_path: Full path to save the HTML file
         note: Optional note/error message
+        num_citations: Optional citation count string
 
     Returns:
         Path to the generated HTML file
@@ -714,7 +730,8 @@ def generate_paper_html_report(
         reference=reference,
         article_summary=article_summary,
         passage_df=passage_df,
-        note=note
+        note=note,
+        num_citations=num_citations
     )
 
     page_html = build_paper_html_page(

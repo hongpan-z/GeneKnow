@@ -144,7 +144,7 @@ def _extract_last_name(parts):
     return last_name, initials_parts
 
 
-async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=50):
+async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=50, **kwargs):
     """
     Search papers via Europe PMC RESTful API and return a list of metadata dicts:
     [
@@ -194,6 +194,28 @@ async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=50):
             "pmcid": pmcid,
             "title": title
         })
+
+    sort = kwargs.get("sort", "relevance")
+    if sort == "cited":
+        from geneknow.api.scopus import get_citation_count
+        scopus_lock = kwargs.get("scopus_lock")
+        for paper in details:
+            if paper["pmcid"] != "" and scopus_lock is not None:
+                try:
+                    paper["num_citations"] = await get_citation_count(
+                        paper["pmid"], scopus_lock
+                    )
+                except Exception:
+                    paper["num_citations"] = ""
+            else:
+                paper["num_citations"] = ""
+        details.sort(
+            key=lambda x: int(x.get("num_citations", 0) or 0),
+            reverse=True
+        )
+    else:
+        for paper in details:
+            paper["num_citations"] = ""
 
     return details
 
@@ -267,7 +289,10 @@ def format_apa_from_europepmc(json_data):
         else:
             author_fmt.append(parts[0])
     # Add ampersand before last author if there are 2+ authors
-    if len(author_fmt) > 1:
+    # Truncate to first 19 authors + ellipsis + last author if more than 20 authors
+    if len(author_fmt) > 20:
+        authors_str = ", ".join(author_fmt[:19]) + ", … " + author_fmt[-1]
+    elif len(author_fmt) > 1:
         authors_str = ", ".join(author_fmt[:-1]) + ", & " + author_fmt[-1]
     elif len(author_fmt) == 1:
         authors_str = author_fmt[0]
@@ -291,9 +316,10 @@ def format_apa_from_europepmc(json_data):
     issue_str = f"({issue})" if issue else ""
 
     # Build APA citation with period after title and conditional DOI
+    # Volume and issue are italicized together (Option B)
     if doi:
-        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, {volume}{issue_str}, {pages}. https://doi.org/{doi}"
+        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, <i>{volume}{issue_str}</i>, {pages}. https://doi.org/{doi}"
     else:
-        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, {volume}{issue_str}, {pages}."
+        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, <i>{volume}{issue_str}</i>, {pages}."
 
     return apa_ref

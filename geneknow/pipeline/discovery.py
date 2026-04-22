@@ -9,8 +9,8 @@ import os
 
 from geneknow.core.config import CONFIG
 from geneknow.llm.tracker import GPTUsageTracker
-from geneknow.llm.prompts import (summarize_passage, summarize_article, verify_article_summary, 
-                                   generate_synopsis, generate_brief_from_summary, generate_synopsis_from_briefs)
+from geneknow.llm.prompts import (summarize_passage, summarize_article, verify_article_summary,
+                                  generate_synopsis, generate_brief_from_summary, generate_synopsis_from_briefs)
 from geneknow.api.europepmc import get_metadata_from_europepmc, format_apa_from_europepmc
 from geneknow.processing.retrieval import retrieve_passages_from_papers
 from geneknow.processing.html import generate_html_report, generate_paper_html_report
@@ -32,11 +32,13 @@ async def async_discover(args, locks_dict, search_dispatch):
         search_dispatch: Dictionary mapping search engine names to functions
     """
     # Set global locks from dict
-    global out_report_lock, out_usage_lock, pubmed_lock, europepmc_lock, ncbi_lock, tracker_lock, error_genes_lock
+    global out_report_lock, out_usage_lock, pubmed_lock, europepmc_lock, scopus_lock, ncbi_lock, tracker_lock, error_genes_lock
     out_report_lock = locks_dict['out_report_lock']
     out_usage_lock = locks_dict['out_usage_lock']
     pubmed_lock = locks_dict['pubmed_lock']
+    pmc_lock = locks_dict['pmc_lock']
     europepmc_lock = locks_dict['europepmc_lock']
+    scopus_lock = locks_dict['scopus_lock']
     ncbi_lock = locks_dict['ncbi_lock']
     tracker_lock = locks_dict['tracker_lock']
     error_genes_lock = locks_dict['error_genes_lock']
@@ -72,7 +74,7 @@ async def async_discover(args, locks_dict, search_dispatch):
     # at most N ChatGPT calls will be executed at the same time
     openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
 
-    async def per_gene_discover(g_primary_name, args, client, semaphore, error_genes):
+    async def per_gene_discover(g_primary_name, args, client, semaphore, error_genes, citations_map):
         ct_all_names = args.constraint
 
         # initiate variables
@@ -97,7 +99,7 @@ async def async_discover(args, locks_dict, search_dispatch):
         # first-step retrieval: retrieve relevant papers
         try:
             pubmed_res = await search_fun(
-                query=query_string, pubmed_lock=pubmed_lock, europepmc_lock=europepmc_lock, max_results=CONFIG.MAX_SEARCH_RESULTS)
+                query=query_string, pubmed_lock=pubmed_lock, europepmc_lock=europepmc_lock, scopus_lock=scopus_lock, max_results=CONFIG.MAX_SEARCH_RESULTS, sort=args.sort)
         except Exception as e:
             return await early_cancel(project_dir, g_primary_name,
                                       "An error occurred while searching for papers.",
@@ -116,7 +118,7 @@ async def async_discover(args, locks_dict, search_dispatch):
 
         # second-step retreive: retrieve evidence passages
         out_dict = await retrieve_passages_from_papers(pubmed_res, args.max_papers, args.max_passages, [
-            g_primary_name] + g_secondary_names, ct_all_names, europepmc_lock, args.suffix_allowed)
+            g_primary_name] + g_secondary_names, ct_all_names, pmc_lock, europepmc_lock, args.suffix_allowed)
         papers_to_review = out_dict["papers_to_review"]
         passage_df_list = out_dict["passage_df_list"]
 
@@ -250,6 +252,11 @@ async def async_discover(args, locks_dict, search_dispatch):
         pd.DataFrame(paper_summaries_out).to_csv(
             project_dir / CONFIG.ARTICLE_SUMMARIES_SUBDIR / f"{g_primary_name}_paper_summaries.csv", index=False)
 
+        # Accumulate citation counts for main report
+        for paper in papers_to_review:
+            if paper.get("num_citations"):
+                citations_map[paper["pmid"]] = paper["num_citations"]
+
         # generate paper-level HTML reports
         print(
             f"Generating paper-level HTML reports for {g_primary_name}...")
@@ -272,7 +279,8 @@ async def async_discover(args, locks_dict, search_dispatch):
                         article_summary=article_summary,
                         passage_df=passage_df,
                         output_path=html_path,
-                        note=note
+                        note=note,
+                        num_citations=paper.get("num_citations", "")
                     )
                     # print(f"  Generated HTML: {html_path.name}")
                 except Exception as e:
@@ -290,7 +298,10 @@ async def async_discover(args, locks_dict, search_dispatch):
 
         return report_dict
 
-    results = await asyncio.gather(*(per_gene_discover(g, args, client_async, openai_semaphore, error_genes) for g in g_list), return_exceptions=True)
+    # Initialize citation counts map for HTML reports
+    citations_map = {}
+
+    results = await asyncio.gather(*(per_gene_discover(g, args, client_async, openai_semaphore, error_genes, citations_map) for g in g_list), return_exceptions=True)
 
     # Collect all report_dicts from successful results (filter out exceptions and None values)
     all_report_dicts = []
@@ -308,7 +319,8 @@ async def async_discover(args, locks_dict, search_dispatch):
             report_dicts=all_report_dicts,
             title=f"GeneKnow Discover Report - {args.name}",
             output_filename=CONFIG.REPORT_HTML_FILENAME,
-            sort_by_gene=True
+            sort_by_gene=True,
+            citations_map=citations_map
         )
         print(f"HTML report generated: {html_path}")
     except Exception as e:

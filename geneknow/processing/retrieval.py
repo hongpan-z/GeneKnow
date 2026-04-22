@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 
 from geneknow.processing.text import extract_paragraphs_from_xml
+from geneknow.api.pmc import download_pmc_xml
 from geneknow.api.europepmc import download_europepmc_xml
 
 
@@ -335,7 +336,7 @@ def get_evidence_passages(
     return passage_df_filtered
 
 
-async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_passages: int, g_names: list, ct_names: list, europepmc_lock, celltype_suffix_allowed=True):
+async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_passages: int, g_names: list, ct_names: list, pmc_lock, europepmc_lock, celltype_suffix_allowed=True):
     """
     For each paper in the a paper list, retrieve {max_passages} number of evidence passages.
     """
@@ -351,13 +352,19 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
                 f"Already retrieved {max_papers} full text papers")
             break
 
-        full_text_return = await download_europepmc_xml(paper['pmcid'], europepmc_lock)
+        # Try PMC download first, fallback to Europe PMC if it fails
+        full_text_return = await download_pmc_xml(paper['pmcid'], pmc_lock)
         if full_text_return["note"] != "":
-            print(note)
+            print(full_text_return["note"])
             note += full_text_return["note"]
-            continue
-        else:
-            xml_text = full_text_return["xml_text"]
+            # PMC failed, try Europe PMC
+            full_text_return = await download_europepmc_xml(paper['pmcid'], europepmc_lock)
+            if full_text_return["note"] != "":
+                print(full_text_return["note"])
+                note += full_text_return["note"]
+                continue
+
+        xml_text = full_text_return["xml_text"]
 
         # try to retrive evidence
         passage_df = get_evidence_passages(

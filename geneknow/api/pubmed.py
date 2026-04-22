@@ -1,9 +1,10 @@
 import requests
 from geneknow.api.europepmc import get_metadata_from_europepmc
+from geneknow.api.scopus import get_citation_count
 import asyncio
 
 
-async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50):
+async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kwargs):
     """
     Search papers via PUBMED API and return a list of metadata dicts:
     [
@@ -26,11 +27,18 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50):
         "retmax": max_results,
         "sort": "relevance"
     }
-    async with pubmed_lock:
-        resp = requests.get(url, params=params, timeout=(10, 15)).json()
-        await asyncio.sleep(0.5)
+    try:
+        async with pubmed_lock:
+            resp = requests.get(url, params=params, timeout=(10, 15))
+            await asyncio.sleep(0.5)
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as e:
+        print("PubMed search error:")
+        print(e)
+        raise
 
-    ids = resp["esearchresult"]["idlist"]
+    ids = data["esearchresult"]["idlist"]
 
     # # Fetch paper metadata
     # metadata = []
@@ -72,12 +80,44 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50):
     # Use europepmc to fetch paper metadata
     metadata = []
     for pmid in ids:
-        full_metadata = await get_metadata_from_europepmc(europepmc_lock=europepmc_lock, pmid=pmid)
+        try:
+            full_metadata = await get_metadata_from_europepmc(europepmc_lock=europepmc_lock, pmid=pmid)
+        except Exception as e:
+            print(f"Fetch metadata for PMID {pmid} error:")
+            print(e)
+            full_metadata = ""
+
+        pmcid = ""
+        title = ""
         if full_metadata and len(full_metadata) > 0:
-            metadata.append({
-                "pmid": full_metadata[0].get("pmid", ""),
-                "pmcid": full_metadata[0].get("pmcid", ""),
-                "title": full_metadata[0].get("title", ""),
-            })
+            pmcid = full_metadata[0].get("pmcid", "") or ""
+            title = full_metadata[0].get("title", "") or ""
+
+        metadata.append({
+            "pmid": pmid,
+            "pmcid": pmcid,
+            "title": title,
+        })
+
+    sort = kwargs.get("sort", "relevance")
+    if sort == "cited":
+        scopus_lock = kwargs.get("scopus_lock")
+        for paper in metadata:
+            if paper["pmcid"] != "" and scopus_lock is not None:
+                try:
+                    paper["num_citations"] = await get_citation_count(
+                        paper["pmid"], scopus_lock
+                    )
+                except Exception:
+                    paper["num_citations"] = ""
+            else:
+                paper["num_citations"] = ""
+        metadata.sort(
+            key=lambda x: int(x.get("num_citations", 0) or 0),
+            reverse=True
+        )
+    else:
+        for paper in metadata:
+            paper["num_citations"] = ""
 
     return metadata

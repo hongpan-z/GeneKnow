@@ -115,7 +115,7 @@ Content Rules:
 - Inforamtion to ignore: facts not directly related to {gene}, Assay/protocol details, long gene lists, Over-precise numbers
 Output:
 - Write in natural prose, NO title, NO subtitles, NO bullet points, No arrows.
-- AVOID and comma splice, MAX two clear clauses per sentence.
+- AVOID comma splice, MAX two clear clauses per sentence.
 - If the passage is methods/figure legend/references, or no {gene}–{cell_type} relationship is present, output: no function revealed
                     """},
                 {"role": "user",
@@ -169,7 +169,7 @@ Content Rules:
 - Inforamtion to ignore: facts not directly related to {gene}, Assay/protocol details, long gene lists, Over-precise numbers
 Writing Constraints:
 - Use causal verbs only if explicitly supported by the text.
-- AVOID and comma splice, MAX two clear clauses per sentence.
+- AVOID comma splice, MAX two clear clauses per sentence.
 - Use explicit subjects and avoid ambiguous pronouns or demonstratives such as “these cells”, "this mechanism".
 - No title, No subtitles, Return plain text only.
 - If the passages only non–{gene}-centered content, output: no function revealed
@@ -910,18 +910,23 @@ Instructions:
     - If logical type: preserve the role(context) → mechanism → outcome writing structure.
     - If factual type: summarize only direct statements that explicitly mention both {gene} and {cell_type}, excluding indirect, background, or contextual information.
 Content Rules:
-- Be selective and recapitulative - prioritize Core Biological Claim about {gene} over secondary details.
-- Findings across distinct contexts must be divided into separate sentences.
-- Do not attribute multiple outcomes to a shared cause unless the text states so.
-- Inforamtion to ignore: facts not directly related to {gene}, Assay/protocol details, long gene lists, Over-precise numbers
-- STOP once the core claim is clear; No extra secondary details.
-Writing Constraints:
-- First determine the relationship structure expressed in the passage (causal chain, intermediary mechanism, parallel listing, or association), then restate it faithfully without collapsing steps or changing hierarchy; choose connectors strictly based on structure, not fluency.
+- Avoid over-compression, focus on the cole biological claims about {gene}
+- Include at most 1-2 directly involved mechnasims
+- Exclude secondary mechanisms, secondary outcomes, Assay/protocol details, long gene lists, Over-precise numbers
+- Claims across distinct contexts or conditions must be expressed as separate statements.
+Faithfulness to original relationship
+- First determine the relationship structure expressed in the passage (causal chain, intermediary mechanism, parallel listing, or association)
+- Restate the structure faithfully without collapsing steps, changing hierarchy or adding links
+- choose connectors strictly based on structure, not fluency.
 - Ensure predicates expressing relationships remain unchanged (e.g. specify, regulate, upregulate, mediate, coactivate)
-- AVOID and comma splice, MAX two clear clauses per sentence.
-- Ensure every sentence is self-contained and unambiguous.
-- Use explicit subjects and avoid ambiguous pronouns or demonstratives such as "these cells", "this mechanism".
+Causality control
+- Do not introduce causal relationship unless they are directly supported by the input.
+- Use causality-implying words cautiously, including  (e.g. "underlie", "drive", "induce", "to", "through", "by") 
+Writing Constraints:
 - Write in natural prose, NO title, NO subtitles, NO bullet points, No arrows.
+- AVOID comma splice, MAX two clear clauses per sentence.
+- Ensure every sentence is self-contained and unambiguous, without parentheses or supplemental information.
+- Use explicit subjects and avoid ambiguous pronouns or demonstratives such as "these cells", "this mechanism".
 Output Format:
 Return a JSON object with two keys:
 - "type": "logical"/"factual"
@@ -995,7 +1000,7 @@ async def generate_synopsis_from_briefs(
                    {"role": "developer",
                     "content": f"""
 Definition of core role:
-- A gene's core role is its most general, context-robust function—the high-level biological job it performs that holds across multiple studies/contexts.
+- The most general, context-robust function {gene} plays — the high-level biological job it performs across multiple studies, especially in the context of {cell_type}.
 Input Format:
 - Each brief has: "id" (for citations), "type" ("logical" or "factual"), and "brief" (the summary text)
 Instructions:
@@ -1004,6 +1009,7 @@ Step1: State Core Roles
     - Identify core roles of {gene} appearing in two or more briefs.
     - Exclude mechanisms, conditions, or outcomes in this section.
     - Do NOT merge distinct roles into a single statement.
+    - Skip if no core role was found
 Step2: Present Context-specific Narratives
     - Prioritize "logical" type briefs and include "factual" briefs after them, 
     - Present brief-specific narratives or facts about {gene}, one at a time without merging across briefs.

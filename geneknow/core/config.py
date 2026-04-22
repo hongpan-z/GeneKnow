@@ -8,13 +8,13 @@ class GeneKnowConfig:
     """Configuration constants for geneknow CLI tool."""
 
     # API settings
-    OPENAI_SEMAPHORE_LIMIT: int = 20
+    OPENAI_SEMAPHORE_LIMIT: int = 100
     DEFAULT_MODEL: str = "gpt-5-mini"
 
     # Retrieval defaults
     DEFAULT_MAX_PAPERS: int = 3
     DEFAULT_MAX_PASSAGES: int = 3
-    MAX_SEARCH_RESULTS: int = 20
+    MAX_SEARCH_RESULTS: int = 25
 
     # Output markers
     NO_FUNCTION_MARKER: str = "no function revealed"

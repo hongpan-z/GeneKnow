@@ -8,6 +8,7 @@ from pathlib import Path
 from geneknow.core.config import CONFIG
 from geneknow.api.pubmed import search_pubmed
 from geneknow.api.europepmc import search_europepmc
+from geneknow.api.scopus import search_scopus
 from geneknow.pipeline.discovery import async_discover
 from geneknow.pipeline.inspection import async_inspect
 
@@ -16,6 +17,8 @@ from geneknow.pipeline.inspection import async_inspect
 out_report_lock = asyncio.Lock()
 out_usage_lock = asyncio.Lock()
 pubmed_lock = asyncio.Lock()
+pmc_lock = asyncio.Lock()
+scopus_lock = asyncio.Lock()
 europepmc_lock = asyncio.Lock()
 ncbi_lock = asyncio.Lock()
 tracker_lock = asyncio.Lock()
@@ -28,7 +31,9 @@ def run_discover_mode(args: argparse.Namespace):
         'out_report_lock': out_report_lock,
         'out_usage_lock': out_usage_lock,
         'pubmed_lock': pubmed_lock,
+        "pmc_lock": pmc_lock,
         'europepmc_lock': europepmc_lock,
+        'scopus_lock': scopus_lock,
         'ncbi_lock': ncbi_lock,
         'tracker_lock': tracker_lock,
         'error_genes_lock': error_genes_lock
@@ -36,7 +41,9 @@ def run_discover_mode(args: argparse.Namespace):
     search_dispatch = {
         "pubmed": search_pubmed,
         "europepmc": search_europepmc,
+        "scopus": search_scopus,
     }
+
     asyncio.run(async_discover(args, locks_dict, search_dispatch))
 
 
@@ -45,6 +52,7 @@ def run_inspect_mode(args: argparse.Namespace):
     locks_dict = {
         'out_report_lock': out_report_lock,
         'out_usage_lock': out_usage_lock,
+        "pmc_lock": pmc_lock,
         'europepmc_lock': europepmc_lock,
         'ncbi_lock': ncbi_lock,
         'tracker_lock': tracker_lock,
@@ -58,6 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
     SEARCH_DISPATCH = {
         "pubmed": search_pubmed,
         "europepmc": search_europepmc,
+        "scopus": search_scopus,
     }
 
     parser = argparse.ArgumentParser(
@@ -122,6 +131,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="pubmed",
         choices=SEARCH_DISPATCH.keys(),
         help="Search engine to use"
+    )
+    p_discover.add_argument(
+        "--sort",
+        default="relevance",
+        choices=["relevance", "cited"],
+        help="Sort results by relevance (default) or citation count. When 'cited' is used with pubmed/europepmc, citation counts are fetched via the Scopus API."
     )
     p_discover.add_argument(
         "-E", "--exact-gene-name",

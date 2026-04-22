@@ -23,16 +23,22 @@ def read_in_gene_list(file_path):
 
 def generate_query(g_primary_name, g_secondary_names, ct_all_names):
     if len(g_secondary_names) == 0:
-        gene_query = "(" + g_primary_name + ")"
+        gene_query = "\"" + g_primary_name + "\""
     else:
         g_all_names = [g_primary_name] + g_secondary_names
-        g_all_names = ["("+i+")" for i in g_all_names]
+        g_all_names = ["\""+i+"\"" for i in g_all_names]
         gene_query = "(" + " OR ".join(g_all_names) + ")"
 
+    # Process constraint names: strip whitespace, quote multi-word terms
+    ct_all_names = [name.strip() for name in ct_all_names]
+    ct_all_names = [
+        f'"{name}"' if len(name.split()) > 1 else name
+        for name in ct_all_names
+    ]
+
     if len(ct_all_names) == 1:
-        ct_query = "(" + ct_all_names[0] + ")"
+        ct_query = ct_all_names[0]
     else:
-        ct_all_names = ["("+i+")" for i in ct_all_names]
         ct_query = "(" + " OR ".join(ct_all_names) + ")"
 
     query_string = gene_query + " AND " + ct_query
@@ -90,9 +96,7 @@ def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title")
         "methods", "experimental procedures", "materials and methods", "references",
         "acknowledgements", "acknowledgments", "additional information",
         "supplementary information", "supplementary data",
-        "supplementary materials", "data availability", "author contributions",
-        "competing interests", "ethics declarations", "rights and permissions",
-        "about this article", "footnotes"
+        "supplementary materials", "data availability", "code availability", "footnotes"
     }
 
     # State constants

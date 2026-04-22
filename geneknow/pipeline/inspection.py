@@ -9,7 +9,8 @@ from openai import AsyncOpenAI
 from geneknow.core.config import CONFIG
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.llm.prompts import summarize_passage, summarize_article, verify_article_summary
-from geneknow.api.europepmc import get_fulltext_from_europepmc, format_apa_from_europepmc
+from geneknow.api.pmc import download_pmc_xml
+from geneknow.api.europepmc import download_europepmc_xml, format_apa_from_europepmc
 from geneknow.processing.retrieval import get_evidence_passages
 from geneknow.utils.helpers import (
     validate_project_name, initialize_output_files, resolve_gene_source,
@@ -31,6 +32,7 @@ async def async_inspect(args, locks_dict):
     global out_report_lock, out_usage_lock, europepmc_lock, ncbi_lock, tracker_lock, error_genes_lock
     out_report_lock = locks_dict['out_report_lock']
     out_usage_lock = locks_dict['out_usage_lock']
+    pmc_lock = locks_dict['pmc_lock']
     europepmc_lock = locks_dict['europepmc_lock']
     ncbi_lock = locks_dict['ncbi_lock']
     tracker_lock = locks_dict['tracker_lock']
@@ -73,10 +75,23 @@ async def async_inspect(args, locks_dict):
     target_pmcid = paper_metadata[0]["pmcid"]
 
     # read full text
-    full_text_return = await get_fulltext_from_europepmc(target_pmcid, europepmc_lock)
+    full_text_return = await download_europepmc_xml(target_pmcid, europepmc_lock)
     if full_text_return["note"] != "":
         print(full_text_return["note"])
         return 1
+    xml_text = full_text_return["xml_text"]
+
+    # read full text
+    # try PMC download first, fallback to Europe PMC if it fails
+    full_text_return = await download_pmc_xml(target_pmcid, pmc_lock)
+    if full_text_return["note"] != "":
+        print(full_text_return["note"])
+        # PMC failed, try Europe PMC
+        full_text_return = await download_europepmc_xml(target_pmcid, europepmc_lock)
+        if full_text_return["note"] != "":
+            print(full_text_return["note"])
+            return 1
+
     xml_text = full_text_return["xml_text"]
 
     # build citation
