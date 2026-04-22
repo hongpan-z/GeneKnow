@@ -89,11 +89,11 @@ def has_sequential_ids(items: Iterable[Mapping[str, Any]]) -> Tuple[bool, str]:
 
 async def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
     """
-    Ask GPT-5 to summarize the facts that involve both gene and cell_type only based on a given passage.
+    Ask GPT-5 to summarize the facts that involve both gene and context only based on a given passage.
     If no function is revealed, return "no function revealed".
     """
     gene = prompt_paramters["g_insert"]
-    cell_type = prompt_paramters["ct_insert"]
+    context = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     async with semaphore:
@@ -104,23 +104,23 @@ async def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_param
                    {"role": "developer",
                     "content": f"""
 Instructions:
-- Write a ≤100-word summary of the relationship between {gene} and {cell_type} using only the provided text.
+- Write a ≤100-word summary of the relationship between {gene} and {context} using only the provided text.
 - Prioritize high-level statements and the most specific role first (e.g., specifies, required for, drives identity).
 - First determine the relationship structure in the passage (causal chain, intermediary mechanism, parallel listing, or association), then restate it faithfully without merging steps, strengthening claims, or changing hierarchy. Choose connectors based on structure (not fluency); if unsure, use neutral wording.
 - Preserve key context and conditions explicitly stated (e.g., developmental stage, disease/injury state, species, tissue/region, experimental setting). Do not add, assume, or generalize beyond the text.
 Content Rules:
-- First determine whether the passage is {gene}-centered (systematically elaborates {gene} function in {cell_type}) or non–{gene}-centered (mentions {gene} only peripherally or in independent facts).
-• If non–{gene}-centered: summarize only direct statements that explicitly mentions both {gene} and {cell_type}, excluding indirect, background, or contextual information.
+- First determine whether the passage is {gene}-centered (systematically elaborates {gene} function in {context}) or non–{gene}-centered (mentions {gene} only peripherally or in independent facts).
+• If non–{gene}-centered: summarize only direct statements that explicitly mentions both {gene} and {context}, excluding indirect, background, or contextual information.
 • If {gene}-centered: write a summary following a logical flow: role(context) → mechanism → outcome, preserving exact relationship structure and drivers without merging steps.
 - Inforamtion to ignore: facts not directly related to {gene}, Assay/protocol details, long gene lists, Over-precise numbers
 Output:
 - Write in natural prose, NO title, NO subtitles, NO bullet points, No arrows.
 - AVOID comma splice, MAX two clear clauses per sentence.
-- If the passage is methods/figure legend/references, or no {gene}–{cell_type} relationship is present, output: no function revealed
+- If the passage is methods/figure legend/references, or no {gene}–{context} relationship is present, output: no function revealed
                     """},
                 {"role": "user",
                     "content": [
-                        {"type": "input_text", "text": f"Read the following passage and summarize the relationship between {gene} and {cell_type}."
+                        {"type": "input_text", "text": f"Read the following passage and summarize the relationship between {gene} and {context}."
                          },
                         {"type": "input_text", "text": passage}
                     ]
@@ -140,7 +140,7 @@ async def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_
     passages: an Series or List of passage summaries
     """
     gene = prompt_paramters["g_insert"]
-    cell_type = prompt_paramters["ct_insert"]
+    context = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     if len(passage_summaries) == 0:
@@ -157,7 +157,7 @@ async def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_
                     "content": f"""
 Instructions:
 - Merge summaries split by '-' into a single-paragraph summary, remove redundancy (<150 words).
-- Focus on claims involving {gene} and {cell_type},
+- Focus on claims involving {gene} and {context},
 - Stay faithful to the text: do not add or infer details; keep explicit conditions and contexts when stated (e.g. “stage”, “disease”, “model”). You may reorganize for clarity.
 Structure:
 - First determine whether any passage is a systematic elaboration of {gene} role (follows a logical flow of role->mechanism->outcome), or all the passages just state {gene}-related facts.
@@ -889,7 +889,7 @@ async def generate_brief_from_summary(
         return {}
 
     gene = prompt_paramters["g_insert"]
-    cell_type = prompt_paramters["ct_insert"]
+    context = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     n_attempts = max_attempts
@@ -908,7 +908,7 @@ Instructions:
 - Determine structure type: whether the summary follows a {gene}-centered logical flow of role(context) → mechanism → outcome (logical), or only present discrete facts without logical connections (factual).
 - Rephrase into one paragraph of clear brief summary under 40 words based on the structure type:
     - If logical type: preserve the role(context) → mechanism → outcome writing structure.
-    - If factual type: summarize only direct statements that explicitly mention both {gene} and {cell_type}, excluding indirect, background, or contextual information.
+    - If factual type: summarize only direct statements that explicitly mention both {gene} and {context}, excluding indirect, background, or contextual information.
 Content Rules:
 - Avoid over-compression, focus on the cole biological claims about {gene}
 - Include at most 1-2 directly involved mechnasims
@@ -989,22 +989,22 @@ async def generate_synopsis_from_briefs(
         return ""
 
     gene = prompt_paramters["g_insert"]
-    cell_type = prompt_paramters["ct_insert"]
+    context = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     async with semaphore:
         response = await client.responses.create(
             model=model,
             input=[{"role": "system",
-                    "content": f"You are a biomedical synthesis writer. You synthesize multiple brief summaries about {gene} in {cell_type} into a coherent synopsis paragraph with proper citations. Use the original IDs provided for citations."},
+                    "content": f"You are a biomedical synthesis writer. You synthesize multiple brief summaries about {gene} in {context} into a coherent synopsis paragraph with proper citations. Use the original IDs provided for citations."},
                    {"role": "developer",
                     "content": f"""
 Definition of core role:
-- The most general, context-robust function {gene} plays — the high-level biological job it performs across multiple studies, especially in the context of {cell_type}.
+- The most general, context-robust function {gene} plays — the high-level biological job it performs across multiple studies, especially in the context of {context}.
 Input Format:
 - Each brief has: "id" (for citations), "type" ("logical" or "factual"), and "brief" (the summary text)
 Instructions:
-- Read the provided JSON array of brief summaries about the relationship between {gene} and {cell_type}. Brief summaries that do not mention {gene}-{cell_type} relationship should be skipped.
+- Read the provided JSON array of brief summaries about the relationship between {gene} and {context}. Brief summaries that do not mention {gene}-{context} relationship should be skipped.
 Step1: State Core Roles
     - Identify core roles of {gene} appearing in two or more briefs.
     - Exclude mechanisms, conditions, or outcomes in this section.
@@ -1031,7 +1031,7 @@ Writing Constraints:
                    {"role": "user",
                     "content": [
                         {"type": "input_text",
-                         "text": f"Synthesize the following briefs about {gene} in {cell_type} into a synopsis with citations:"},
+                         "text": f"Synthesize the following briefs about {gene} in {context} into a synopsis with citations:"},
                         {"type": "input_text",
                          "text": json.dumps(briefs)}
                     ]
@@ -1053,7 +1053,7 @@ async def generate_synopsis(summaries: list, tracker: GPTUsageTracker, prompt_pa
     input summaries: [{{"id": <pmid>, "summary": <str>, "note": <str>}},...]
     '''
     gene = prompt_paramters["g_insert"]
-    cell_type = prompt_paramters["ct_insert"]
+    context = prompt_paramters["ct_insert"]
     client = prompt_paramters["client"]
 
     # rebuild index from 1 to n
@@ -1066,7 +1066,7 @@ async def generate_synopsis(summaries: list, tracker: GPTUsageTracker, prompt_pa
         response = await client.responses.create(
             model=model,
             input=[{"role": "system",
-                    "content": f"You are given multiple article summaries about the same topic: the functional relationship between {gene} and {cell_type}. Merge them into ONE coherent synopsis written as a single paragraph (no bullet points). Do not add facts or world knowledge. Use plain English, avoid speculation."},
+                    "content": f"You are given multiple article summaries about the same topic: the functional relationship between {gene} and {context}. Merge them into ONE coherent synopsis written as a single paragraph (no bullet points). Do not add facts or world knowledge. Use plain English, avoid speculation."},
                    {"role": "developer",
                     "content": f"""
 Input:

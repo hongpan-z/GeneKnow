@@ -2,7 +2,7 @@
 BM25-based passage retrieval module for geneknow.
 
 This module implements a two-step retrieval system using BM25 scoring
-to identify relevant passages containing both gene and cell type mentions.
+to identify relevant passages containing both gene and context mentions.
 """
 
 import re
@@ -31,7 +31,7 @@ def custom_splitter(
     k2_suffix_allowed: bool = True
 ) -> List[str]:
     """
-    Tokenize text while replacing gene and cell type keywords with special tokens.
+    Tokenize text while replacing gene and context keywords with special tokens.
 
     This function performs case-insensitive matching and replaces matched keywords
     with GENE_TOKEN or CELLTYPE_TOKEN before tokenizing. Longer keywords are matched
@@ -40,12 +40,12 @@ def custom_splitter(
     Args:
         text: Input text to tokenize.
         keyword_list_1: List of gene name keywords (replaced with GENE_TOKEN).
-        keyword_list_2: List of cell type keywords (replaced with CELLTYPE_TOKEN).
-        k2_suffix_allowed: If True, allows word suffixes after cell type names
+        keyword_list_2: List of context keywords (replaced with CELLTYPE_TOKEN).
+        k2_suffix_allowed: If True, allows word suffixes after context names
             (e.g., "Tregs" matches "Treg"). If False, requires exact matches.
 
     Returns:
-        List of tokens with gene/cell type keywords replaced by special tokens.
+        List of tokens with gene/context keywords replaced by special tokens.
 
     Example:
         >>> custom_splitter(
@@ -72,7 +72,7 @@ def custom_splitter(
     keyword_list_1 = sorted(keyword_list_1, key=len, reverse=True)
     keyword_list_2 = sorted(keyword_list_2, key=len, reverse=True)
 
-    # Replace cell type keywords with special token
+    # Replace context keywords with special token
     # When k2_suffix_allowed, match keyword followed by any word characters
     if k2_suffix_allowed:
         for kw in keyword_list_2:
@@ -104,17 +104,17 @@ def create_tokenizer(
     celltype_suffix_allowed: bool = True
 ) -> Tokenizer:
     """
-    Create a custom BM25 tokenizer for gene and cell type passage retrieval.
+    Create a custom BM25 tokenizer for gene and context passage retrieval.
 
-    The tokenizer replaces gene and cell type keywords with special tokens
+    The tokenizer replaces gene and context keywords with special tokens
     before applying stemming, enabling BM25 scoring on these semantic tokens.
 
     Args:
         gene_aliases: List of gene name variations to match.
-        celltype_aliases: List of cell type name variations to match.
+        celltype_aliases: List of context name variations to match.
         stemmer_use: Stemmer instance (e.g., from Stemmer.Stemmer("english"))
             or None for no stemming.
-        celltype_suffix_allowed: Whether to allow suffixes after cell type names
+        celltype_suffix_allowed: Whether to allow suffixes after context names
             (e.g., "Tregs" matches "Treg").
 
     Returns:
@@ -163,24 +163,24 @@ def get_joint_scores(
     celltype_suffix_allowed: bool = True
 ) -> np.ndarray:
     """
-    Calculate joint BM25 relevance scores for passages containing both gene and cell type.
+    Calculate joint BM25 relevance scores for passages containing both gene and context.
 
     This function computes a joint score by:
-    1. Tokenizing the corpus with gene/cell type keywords replaced by special tokens
+    1. Tokenizing the corpus with gene/context keywords replaced by special tokens
     2. Computing BM25 scores for gene token presence
-    3. Computing BM25 scores for cell type token presence  
+    3. Computing BM25 scores for context token presence  
     4. Combining scores using log(1 + gene_score * celltype_score)
 
     The log(1 + x) transformation ensures:
-    - Both gene and cell type must be present for a positive score
+    - Both gene and context must be present for a positive score
     - Higher individual scores produce higher joint scores
     - Scores are numerically stable (no division by zero issues)
 
     Args:
         corpus: List of text passages to score.
         gene_names: List of gene name variations to search for.
-        celltype_names: List of cell type name variations to search for.
-        celltype_suffix_allowed: Whether to allow suffixes after cell type names
+        celltype_names: List of context name variations to search for.
+        celltype_suffix_allowed: Whether to allow suffixes after context names
             (e.g., "Tregs" matches "Treg").
 
     Returns:
@@ -210,13 +210,13 @@ def get_joint_scores(
     # Initialize stemmer
     stemmer = Stemmer.Stemmer("english")
 
-    # Prepare cell type names: stem them when suffix matching is enabled
+    # Prepare context names: stem them when suffix matching is enabled
     # This ensures we match both stemmed and hyphenated variations
     processed_celltype_names = list(celltype_names)
     if celltype_suffix_allowed:
         processed_celltype_names = stemmer.stemWords(processed_celltype_names)
 
-    # Add hyphenated versions of cell type names (e.g., "regulatory T cell" -> "regulatory-T-cell")
+    # Add hyphenated versions of context names (e.g., "regulatory T cell" -> "regulatory-T-cell")
     hyphenated_names = [re.sub(r"\s+", "-", ct)
                         for ct in processed_celltype_names]
     processed_celltype_names = list(
@@ -238,7 +238,7 @@ def get_joint_scores(
     retriever = bm25s.BM25()
     retriever.index(corpus_tokens)
 
-    # Get BM25 scores for gene and cell type tokens
+    # Get BM25 scores for gene and context tokens
     gene_bm25 = retriever.get_scores([GENE_TOKEN])
     celltype_bm25 = retriever.get_scores([CELLTYPE_TOKEN])
 
@@ -257,20 +257,20 @@ def get_evidence_passages(
     celltype_suffix_allowed: bool = True
 ) -> Optional[pd.DataFrame]:
     """
-    Extract top-N evidence passages from XML text containing both gene and cell type.
+    Extract top-N evidence passages from XML text containing both gene and context.
 
     This is the main entry point for passage retrieval. It:
     1. Extracts paragraphs from XML full text
-    2. Calculates joint BM25 scores for gene + cell type co-occurrence
+    2. Calculates joint BM25 scores for gene + context co-occurrence
     3. Returns the top-N most relevant passages with positive scores
 
     Args:
         xml_full_text: Full article text in XML format (e.g., from Europe PMC).
         gene_names: List of gene name variations to search for.
-        celltype_names: List of cell type name variations to search for.
+        celltype_names: List of context name variations to search for.
         top_n_keep: Maximum number of passages to return (will return fewer if
             fewer passages have positive scores).
-        celltype_suffix_allowed: Whether to allow suffixes after cell type names.
+        celltype_suffix_allowed: Whether to allow suffixes after context names.
 
     Returns:
         DataFrame with columns ["text", "jr_score"] containing the top passages,
@@ -425,7 +425,7 @@ if __name__ == "__main__":
 
         print(f"\nCorpus size: {len(test_corpus)} passages")
         print(f"Gene names: {gene_names}")
-        print(f"Cell type names: {celltype_names}\n")
+        print(f"Context names: {celltype_names}\n")
 
         for i, (text, score) in enumerate(zip(test_corpus, scores)):
             relevance = "✓ Relevant" if score > 0 else "✗ Not relevant"

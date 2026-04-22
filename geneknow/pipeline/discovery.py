@@ -75,7 +75,7 @@ async def async_discover(args, locks_dict, search_dispatch):
     openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
 
     async def per_gene_discover(g_primary_name, args, client, semaphore, error_genes, citations_map):
-        ct_all_names = args.constraint
+        ct_all_names = args.context
 
         # initiate variables
         tracker = GPTUsageTracker()  # initiate token usage tracker

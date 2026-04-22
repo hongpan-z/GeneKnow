@@ -94,8 +94,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path to a text file containing gene symbols, one gene per line. This argument is ignored if -g/--genes is provided."
     )
     p_discover.add_argument(
-        "-c", "--constraint",
+        "-c", "--context",
         nargs="+",          # one or more values
+        required=True,
         help='List of contraint aliases; terms are interchangable. (e.g. treg, "regulatory t cell")'
     )
     p_discover.add_argument(
@@ -139,19 +140,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Sort results by relevance (default) or citation count. When 'cited' is used with pubmed/europepmc, citation counts are fetched via the Scopus API."
     )
     p_discover.add_argument(
-        "-E", "--exact-gene-name",
-        action="store_false",
+        "--auto-alias",
+        action="store_true",
         dest="auto_alias",
-        help='Match exact gene name, BAN automatic aliases matching.'
+        help='Enable automatic gene alias matching via NCBI Gene.'
     )
     p_discover.add_argument(
         "-N", "--suffix-not-allowed",
         action="store_false",
         dest="suffix_allowed",
-        help='DO NOT consider potential suffix for the constraint field (e.g. plural forms) if set'
+        help='DO NOT consider potential suffix for the context field (e.g. plural forms) if set'
     )
     p_discover.set_defaults(func=run_discover_mode,
-                            auto_alias=True, suffix_allowed=True)
+                            auto_alias=False, suffix_allowed=True)
 
     # --- subcommand: inspect ---
     p_inspect = subparsers.add_parser(
@@ -167,8 +168,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Path of a input gene list"
     )
     p_inspect.add_argument(
-        "-c", "--constraint",
+        "-c", "--context",
         nargs="+",          # one or more values
+        required=True,
         help='List of contraint aliases; terms are interchangable. (e.g. treg, "regulatory t cell")'
     )
     p_inspect.add_argument(
@@ -194,10 +196,10 @@ def build_parser() -> argparse.ArgumentParser:
         help='Max number of passages (paragraphs) to review per passage'
     )
     p_inspect.add_argument(
-        "-E", "--exact-gene-name",
-        action="store_false",
+        "--auto-alias",
+        action="store_true",
         dest="auto_alias",
-        help='Match exact gene name, BAN automatic aliases matching.'
+        help='Enable automatic gene alias matching via NCBI Gene.'
     )
     p_inspect.add_argument(
         "--pmid",
@@ -213,10 +215,10 @@ def build_parser() -> argparse.ArgumentParser:
         "-N", "--suffix-not-allowed",
         action="store_false",
         dest="suffix_allowed",
-        help='DO NOT consider potential suffix for the constraint field (e.g. plural forms) if set'
+        help='DO NOT consider potential suffix for the context field (e.g. plural forms) if set'
     )
     p_inspect.set_defaults(func=run_inspect_mode,
-                           auto_alias=True, suffix_allowed=True)
+                           auto_alias=False, suffix_allowed=True)
 
     return parser
 

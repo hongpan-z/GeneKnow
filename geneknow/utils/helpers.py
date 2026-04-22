@@ -233,7 +233,7 @@ async def prepare_gene_context(g_primary_name: str, species: str, auto_alias: bo
         g_primary_name: Primary gene name
         species: Species for gene aliases
         auto_alias: Whether to fetch aliases automatically
-        ct_all_names: List of constraint/cell type names
+        ct_all_names: List of context/cell type names
         ncbi_lock: Lock for NCBI API calls
         client: AsyncOpenAI client
 

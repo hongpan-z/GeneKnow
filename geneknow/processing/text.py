@@ -29,7 +29,7 @@ def generate_query(g_primary_name, g_secondary_names, ct_all_names):
         g_all_names = ["\""+i+"\"" for i in g_all_names]
         gene_query = "(" + " OR ".join(g_all_names) + ")"
 
-    # Process constraint names: strip whitespace, quote multi-word terms
+    # Process context names: strip whitespace, quote multi-word terms
     ct_all_names = [name.strip() for name in ct_all_names]
     ct_all_names = [
         f'"{name}"' if len(name.split()) > 1 else name

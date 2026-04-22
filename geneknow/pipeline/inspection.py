@@ -49,7 +49,7 @@ async def async_inspect(args, locks_dict):
     # Create project subdirectory
     project_dir = args.outdir / args.name
 
-    ct_all_names = args.constraint
+    ct_all_names = args.context
 
     # optional parameters
     model_used = CONFIG.DEFAULT_MODEL
