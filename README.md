@@ -9,7 +9,7 @@ GeneKnow is a command-line tool for discovering and inspecting gene functions in
 GeneKnow requires **Python >= 3.13.7**.
 
 ```bash
-git clone https://github.com/hongpan-uva/GeneKnow.git
+git clone https://github.com/zang-lab/GeneKnow.git
 cd GeneKnow
 pip install .
 ```
