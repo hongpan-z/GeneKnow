@@ -124,7 +124,7 @@ def _gene_data_to_html_block(gene: str, summary: str, pmid_str: str,
         # Build citation line
         num_citations = citations_map.get(pmid, "")
         if num_citations:
-            citation_line = f'Cited by: <b>{html.escape(num_citations)}</b>  PMID: {pmid_link}  {details_link}'
+            citation_line = f'Cited by: <b>{html.escape(str(num_citations))}</b>  PMID: {pmid_link}  {details_link}'
         else:
             citation_line = f'PMID: {pmid_link}  {details_link}'
 
@@ -479,7 +479,7 @@ def _paper_data_to_html_block(
     # Build citation line
     citation_html = ""
     if num_citations:
-        citation_html = f'<br><strong>Cited by:</strong> <b>{html.escape(num_citations)}</b>'
+        citation_html = f'<br><strong>Cited by:</strong> <b>{html.escape(str(num_citations))}</b>'
 
     # Build passage cards with dropdowns
     passage_cards = []

@@ -87,57 +87,63 @@ def build_parser() -> argparse.ArgumentParser:
     p_discover.add_argument(
         "-g", "--genes",
         nargs="+",          # one or more values
-        help="Space-separated list of gene symbols to query (e.g., -g TP53 KRAS). This argument overrides -G/--genes-file if both are provided.)"
+        help="Space-separated gene symbols (e.g., -g FOXA1 HOXB13). Overrides -G if both are provided."
     )
     p_discover.add_argument(
         "-G", "--genes-file", type=Path,
-        help="Path to a text file containing gene symbols, one gene per line. This argument is ignored if -g/--genes is provided."
+        help="Path to a file with one gene symbol per line. Ignored if -g/--genes is provided."
     )
     p_discover.add_argument(
         "-c", "--context",
         nargs="+",          # one or more values
         required=True,
-        help='List of contraint aliases; terms are interchangable. (e.g. treg, "regulatory t cell")'
+        help='Required. Space-separated context aliases (e.g., -c "prostate cancer" PCa).'
     )
     p_discover.add_argument(
         "-o", "--outdir",
-        type=Path, help='The directory to save output files'
+        type=Path, help='Output directory. Defaults to the current directory.'
     )
     p_discover.add_argument(
         "-n", "--name",
         type=str,
         required=True,
-        help='Project name (alphanumeric, hyphens, underscores only). Output will be saved to outdir/name/'
+        help='Required. Project name (alphanumeric, hyphens, underscores only). Output goes to outdir/name/'
     )
     p_discover.add_argument(
         "-s", "--species",
         type=str,
         default="human",
-        help='species for gene aliases matching'
+        help='Species for gene-alias lookup. Default: human.'
     )
     p_discover.add_argument(
         "--max-papers",
         type=int,
         default=CONFIG.DEFAULT_MAX_PAPERS,
-        help='Max number of papers to review (default: 3)'
+        help='Max papers to review per gene. Default: 3.'
     )
     p_discover.add_argument(
         "--max-passages",
         type=int,
         default=CONFIG.DEFAULT_MAX_PASSAGES,
-        help='Max number of passages (paragraphs) to review per passage (default: 3)'
+        help='Max evidence passages to review per paper. Default: 3.'
     )
     p_discover.add_argument(
         "--search-engine",
         default="pubmed",
         choices=SEARCH_DISPATCH.keys(),
-        help="Search engine to use"
+        help="pubmed (default), europepmc, or scopus. Requires ELSEVIER_API_KEY when using Scopus."
     )
     p_discover.add_argument(
-        "--sort",
-        default="relevance",
-        choices=["relevance", "cited"],
-        help="Sort results by relevance (default) or citation count. When 'cited' is used with pubmed/europepmc, citation counts are fetched via the Scopus API."
+        "--sort-cited",
+        action="store_true",
+        dest="sort_cited",
+        help="After fetching search-limit number of most relevant papers, geneknow reviews the most relevant max-papers by default. By setting this flag, geneknow will first sort results by citation count, thus the most cited papers among the search-limit number of most relevant papers are reviewed."
+    )
+    p_discover.add_argument(
+        "--search-limit",
+        type=int,
+        default=CONFIG.MAX_SEARCH_RESULTS,
+        help=f"Max papers to fetch from the search engine per gene. Default: {CONFIG.MAX_SEARCH_RESULTS}."
     )
     p_discover.add_argument(
         "--auto-alias",
@@ -149,7 +155,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-N", "--suffix-not-allowed",
         action="store_false",
         dest="suffix_allowed",
-        help='DO NOT consider potential suffix for the context field (e.g. plural forms) if set'
+        help='Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling.'
     )
     p_discover.set_defaults(func=run_discover_mode,
                             auto_alias=False, suffix_allowed=True)
@@ -161,39 +167,39 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument(
         "-g", "--genes",
         nargs="+",          # one or more values
-        help="Genes you want to inspect"
+        help="Space-separated gene symbols (e.g., -g FOXA1 HOXB13). Overrides -G if both are provided."
     )
     p_inspect.add_argument(
         "-G", "--genes-file", type=Path,
-        help="Path of a input gene list"
+        help="Path to a file with one gene symbol per line. Ignored if -g/--genes is provided."
     )
     p_inspect.add_argument(
         "-c", "--context",
         nargs="+",          # one or more values
         required=True,
-        help='List of contraint aliases; terms are interchangable. (e.g. treg, "regulatory t cell")'
+        help='Required. Space-separated context aliases (e.g., -c "prostate cancer" PCa).'
     )
     p_inspect.add_argument(
         "-o", "--outdir",
-        type=Path, help='The directory to save output files'
+        type=Path, help='Output directory. Defaults to the current directory.'
     )
     p_inspect.add_argument(
         "-n", "--name",
         type=str,
         required=True,
-        help='Project name (alphanumeric, hyphens, underscores only). Output will be saved to outdir/name/'
+        help='Required. Project name (alphanumeric, hyphens, underscores only). Output goes to outdir/name/'
     )
     p_inspect.add_argument(
         "-s", "--species",
         type=str,
         default="human",
-        help='species for gene aliases matching'
+        help='Species for gene-alias lookup. Default: human.'
     )
     p_inspect.add_argument(
         "--max-passages",
         type=int,
         default=CONFIG.DEFAULT_MAX_PASSAGES,
-        help='Max number of passages (paragraphs) to review per passage'
+        help='Max evidence passages to review per paper. Default: 3.'
     )
     p_inspect.add_argument(
         "--auto-alias",
@@ -204,18 +210,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument(
         "--pmid",
         type=str,
-        help='PMID for paper to inspect'
+        help='PubMed ID of the target paper.'
     )
     p_inspect.add_argument(
         "--pmcid",
         type=str,
-        help='PMCID for paper to inspect'
+        help='PubMed Central ID of the target paper.'
     )
     p_inspect.add_argument(
         "-N", "--suffix-not-allowed",
         action="store_false",
         dest="suffix_allowed",
-        help='DO NOT consider potential suffix for the context field (e.g. plural forms) if set'
+        help='Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling.'
     )
     p_inspect.set_defaults(func=run_inspect_mode,
                            auto_alias=False, suffix_allowed=True)

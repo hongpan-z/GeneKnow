@@ -1,6 +1,5 @@
 import requests
 from geneknow.api.europepmc import get_metadata_from_europepmc
-from geneknow.api.scopus import get_citation_count
 import asyncio
 
 
@@ -89,35 +88,24 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kw
 
         pmcid = ""
         title = ""
+        num_citations = ""
         if full_metadata and len(full_metadata) > 0:
             pmcid = full_metadata[0].get("pmcid", "") or ""
             title = full_metadata[0].get("title", "") or ""
+            num_citations = full_metadata[0].get("citedByCount", "") or ""
 
         metadata.append({
             "pmid": pmid,
             "pmcid": pmcid,
             "title": title,
+            "num_citations": num_citations,
         })
 
     sort = kwargs.get("sort", "relevance")
     if sort == "cited":
-        scopus_lock = kwargs.get("scopus_lock")
-        for paper in metadata:
-            if paper["pmcid"] != "" and scopus_lock is not None:
-                try:
-                    paper["num_citations"] = await get_citation_count(
-                        paper["pmid"], scopus_lock
-                    )
-                except Exception:
-                    paper["num_citations"] = ""
-            else:
-                paper["num_citations"] = ""
         metadata.sort(
             key=lambda x: int(x.get("num_citations", 0) or 0),
             reverse=True
         )
-    else:
-        for paper in metadata:
-            paper["num_citations"] = ""
 
     return metadata

@@ -188,34 +188,21 @@ async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=50, *
         pmcid = doc.get("pmcid", "") or ""
 
         title = doc.get("title")
+        num_citations = doc.get("citedByCount", "")
 
         details.append({
             "pmid": pmid,
             "pmcid": pmcid,
-            "title": title
+            "title": title,
+            "num_citations": num_citations
         })
 
     sort = kwargs.get("sort", "relevance")
     if sort == "cited":
-        from geneknow.api.scopus import get_citation_count
-        scopus_lock = kwargs.get("scopus_lock")
-        for paper in details:
-            if paper["pmcid"] != "" and scopus_lock is not None:
-                try:
-                    paper["num_citations"] = await get_citation_count(
-                        paper["pmid"], scopus_lock
-                    )
-                except Exception:
-                    paper["num_citations"] = ""
-            else:
-                paper["num_citations"] = ""
         details.sort(
             key=lambda x: int(x.get("num_citations", 0) or 0),
             reverse=True
         )
-    else:
-        for paper in details:
-            paper["num_citations"] = ""
 
     return details
 

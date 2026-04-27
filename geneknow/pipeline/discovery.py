@@ -99,7 +99,7 @@ async def async_discover(args, locks_dict, search_dispatch):
         # first-step retrieval: retrieve relevant papers
         try:
             pubmed_res = await search_fun(
-                query=query_string, pubmed_lock=pubmed_lock, europepmc_lock=europepmc_lock, scopus_lock=scopus_lock, max_results=CONFIG.MAX_SEARCH_RESULTS, sort=args.sort)
+                query=query_string, pubmed_lock=pubmed_lock, europepmc_lock=europepmc_lock, scopus_lock=scopus_lock, max_results=args.search_limit, sort="cited" if args.sort_cited else "relevance")
         except Exception as e:
             return await early_cancel(project_dir, g_primary_name,
                                       "An error occurred while searching for papers.",
@@ -255,7 +255,7 @@ async def async_discover(args, locks_dict, search_dispatch):
         # Accumulate citation counts for main report
         for paper in papers_to_review:
             if paper.get("num_citations"):
-                citations_map[paper["pmid"]] = paper["num_citations"]
+                citations_map[str(paper["pmid"])] = str(paper["num_citations"])
 
         # generate paper-level HTML reports
         print(

@@ -24,7 +24,7 @@ This installs the `geneknow` (and `GeneKnow`) CLI entry point.
 
 GeneKnow requires an **OpenAI API key** to function. This key is used for all LLM operations, including passage summarization, article summary verification, and final synopsis generation.
 
-An **Elsevier API key** is optional. It is only required if you want to sort search results by citation count (`--sort cited`) or if you choose to use Scopus as your search engine (`--search-engine scopus`). For standard relevance-based searches via PubMed or Europe PMC, you do not need to provide this key.
+An **Elsevier API key** is optional. It is only required if you want to sort search results by citation count (`--sort-cited`) or if you choose to use Scopus as your search engine (`--search-engine scopus`). For standard relevance-based searches via PubMed or Europe PMC, you do not need to provide this key.
 
 ### Setting environment variables
 
@@ -80,17 +80,18 @@ geneknow discover \
 | Argument | Description |
 |----------|-------------|
 | `-g, --genes` | Space-separated gene symbols (e.g., `-g FOXA1 HOXB13`). Overrides `-G` if both are provided. |
-| `-G, --genes-file` | Path to a file with one gene symbol per line. |
-| `-c, --context` | Space-separated context aliases (e.g., `-c "prostate cancer" PCa`). |
+| `-G, --genes-file` | Path to a file with one gene symbol per line. Ignored if `-g/--genes` is provided. |
+| `-c, --context` | **Required.** Space-separated context aliases (e.g., `-c "prostate cancer" PCa`). |
 | `-n, --name` | **Required.** Project name (alphanumeric, hyphens, underscores only). Output goes to `outdir/name/`. |
-| `-o, --outdir` | Output directory. Defaults to current directory. |
+| `-o, --outdir` | Output directory. Defaults to the current directory. |
 | `-s, --species` | Species for gene-alias lookup. Default: `human`. |
 | `--max-papers` | Max papers to review per gene. Default: `3`. |
-| `--max-passages` | Max evidence passages per paper. Default: `3`. |
-| `--search-engine` | `pubmed` (default), `europepmc`, or `scopus`. |
-| `--sort` | `relevance` (default) or `cited`. `cited` requires `ELSEVIER_API_KEY`. |
-| `-E, --exact-gene-name` | Disable automatic alias matching. |
-| `-N, --suffix-not-allowed` | Do not allow suffixes on context terms (e.g., plurals). |
+| `--max-passages` | Max evidence passages to review per paper. Default: `3`. |
+| `--search-engine` | `pubmed` (default), `europepmc`, or `scopus`. Requires `ELSEVIER_API_KEY` when using Scopus. |
+| `--search-limit` | Max papers to fetch from the search engine per gene. Default: `25`. |
+| `--sort-cited` | After fetching `search-limit` number of most relevant papers, `geneknow` reviews the most relevant `max-papers` by default. By setting this flag, `geneknow` will first sort results by citation count, thus the most cited papers among the `search-limit` number of most relevant papers are reviewed. |
+| `--auto-alias` | Enable automatic gene alias matching via NCBI Gene. |
+| `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
 
 ---
 
@@ -116,17 +117,17 @@ geneknow inspect \
 
 | Argument | Description |
 |----------|-------------|
-| `-g, --genes` | Genes to inspect. |
-| `-G, --genes-file` | Path to a gene list file. |
-| `-c, --context` | Context aliases. |
-| `-n, --name` | **Required.** Project name. |
-| `-o, --outdir` | Output directory. |
-| `-s, --species` | Species for alias lookup. Default: `human`. |
-| `--max-passages` | Max passages to review. Default: `3`. |
+| `-g, --genes` | Space-separated gene symbols (e.g., `-g FOXA1 HOXB13`). Overrides `-G` if both are provided. |
+| `-G, --genes-file` | Path to a file with one gene symbol per line. Ignored if `-g/--genes` is provided. |
+| `-c, --context` | **Required.** Space-separated context aliases (e.g., `-c "prostate cancer" PCa`). |
+| `-n, --name` | **Required.** Project name (alphanumeric, hyphens, underscores only). Output goes to `outdir/name/`. |
+| `-o, --outdir` | Output directory. Defaults to the current directory. |
+| `-s, --species` | Species for gene-alias lookup. Default: `human`. |
+| `--max-passages` | Max evidence passages to review per paper. Default: `3`. |
 | `--pmid` | PubMed ID of the target paper. |
 | `--pmcid` | PubMed Central ID of the target paper. |
-| `-E, --exact-gene-name` | Disable automatic alias matching. |
-| `-N, --suffix-not-allowed` | Do not allow suffixes on context terms. |
+| `--auto-alias` | Enable automatic gene alias matching via NCBI Gene. |
+| `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
 
 ---
 
