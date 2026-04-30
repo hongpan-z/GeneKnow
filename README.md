@@ -145,3 +145,7 @@ Results are saved under `outdir/name/`:
 - `evidence_passages/` — Retrieved evidence passages with BM25 scores
 - `html/` — Paper-level HTML reports (discover mode)
 - `error_genes.txt` — List of genes that encountered errors (if any)
+
+
+## License statement
+This work is licensed under a [Creative Commons Attribution-NonCommercial-NoDerivatives 4.0 International License](http://creativecommons.org/licenses/by-nc-nd/4.0/).
