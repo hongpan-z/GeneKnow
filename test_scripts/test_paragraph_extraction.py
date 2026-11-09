@@ -11,7 +11,7 @@ import asyncio
 import sys
 sys.path.insert(0, '/mnt/d/projects/RAG_project/GeneKnow')
 
-from geneknow.api.europepmc import get_fulltext_from_europepmc
+from geneknow.api.europepmc import download_europepmc_xml
 from geneknow.processing.text import extract_paragraphs_from_xml
 
 
@@ -30,7 +30,7 @@ async def test_pmcid(pmcid: str, europepmc_lock):
     print('='*80)
     
     # Get full text XML
-    result = await get_fulltext_from_europepmc(pmcid, europepmc_lock)
+    result = await download_europepmc_xml(pmcid, europepmc_lock)
     xml_text = result["xml_text"]
     note = result["note"]
     

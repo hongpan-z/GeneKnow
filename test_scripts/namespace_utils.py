@@ -82,7 +82,7 @@ if __name__ == "__main__":
         NamespaceBuilder()
         .with_attr("name", "another_project")
         .with_attrs(genes=["BRCA1"], max_papers=5)
-        .with_attr("constraint", ["t_cell"])
+        .with_attr("context", ["t_cell"])
         .build()
     )
     print(f"Method 2 - Project: {args2.name}, Constraint: {args2.constraint}")

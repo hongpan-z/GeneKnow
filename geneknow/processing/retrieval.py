@@ -336,6 +336,35 @@ def get_evidence_passages(
     return passage_df_filtered
 
 
+async def download_paper_xml(pmcid: str, pmc_lock, europepmc_lock) -> dict:
+    """
+    Download full-text XML for a paper using PMCID.
+
+    Strategy:
+        1. Try Europe PMC first.
+        2. If Europe PMC fails, fallback to PMC Open Access.
+
+    Args:
+        pmcid: PubMed Central ID (e.g., "PMC12345678").
+        pmc_lock: Async lock for PMC API calls.
+        europepmc_lock: Async lock for Europe PMC API calls.
+
+    Returns:
+        Dict with keys:
+            - "xml_text": The XML content or error message.
+            - "note": Empty string on success, error message on failure.
+    """
+    full_text_return = await download_europepmc_xml(pmcid, europepmc_lock)
+    if full_text_return["note"] != "":
+        print(full_text_return["note"])
+        # Europe PMC failed, try PMC
+        full_text_return = await download_pmc_xml(pmcid, pmc_lock)
+        if full_text_return["note"] != "":
+            print(full_text_return["note"])
+
+    return full_text_return
+
+
 async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_passages: int, g_names: list, ct_names: list, pmc_lock, europepmc_lock, celltype_suffix_allowed=True):
     """
     For each paper in the a paper list, retrieve {max_passages} number of evidence passages.
@@ -344,7 +373,6 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
     n_paper_reviewed = 0
     papers_to_review = []
     passage_df_list = []
-    note = ""
 
     for paper in paper_list:
         if n_paper_reviewed >= max_papers:
@@ -352,17 +380,9 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
                 f"Already retrieved {max_papers} full text papers")
             break
 
-        # Try PMC download first, fallback to Europe PMC if it fails
-        full_text_return = await download_pmc_xml(paper['pmcid'], pmc_lock)
+        full_text_return = await download_paper_xml(paper['pmcid'], pmc_lock, europepmc_lock)
         if full_text_return["note"] != "":
-            print(full_text_return["note"])
-            note += full_text_return["note"]
-            # PMC failed, try Europe PMC
-            full_text_return = await download_europepmc_xml(paper['pmcid'], europepmc_lock)
-            if full_text_return["note"] != "":
-                print(full_text_return["note"])
-                note += full_text_return["note"]
-                continue
+            continue
 
         xml_text = full_text_return["xml_text"]
 
@@ -388,7 +408,7 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
             print(
                 f"No relevant evidence can be retrieved from paper {paper['pmid']} for {g_names[0]}")
 
-    return ({"papers_to_review": papers_to_review, "passage_df_list": passage_df_list, "note": note})
+    return ({"papers_to_review": papers_to_review, "passage_df_list": passage_df_list})
 
 
 if __name__ == "__main__":

@@ -170,7 +170,7 @@ async def async_discover(args, locks_dict, search_dispatch):
             except Exception as e:
                 brief_obj = {}
 
-            return {"pmid": paper["pmid"], "summary": veri_summary, "brief": brief_obj, "note": ""}
+            return {"pmid": paper["pmid"], "summary": veri_summary, "brief": brief_obj, "note": "", "unrevised_summary": article_summary, "revision_list": revision_list}
 
         # verified_article_summaries has the same length as papers_to_review
         verified_article_summaries = await asyncio.gather(*(review_the_paper(papers_to_review[i], passage_df_list[i], args, openai_semaphore) for i in range(len(papers_to_review))), return_exceptions=True)
@@ -251,6 +251,17 @@ async def async_discover(args, locks_dict, search_dispatch):
         # save article summaries
         pd.DataFrame(paper_summaries_out).to_csv(
             project_dir / CONFIG.ARTICLE_SUMMARIES_SUBDIR / f"{g_primary_name}_paper_summaries.csv", index=False)
+
+        # save unrevised summaries and revisions to intermediate folder
+        intermediate_dir = project_dir / CONFIG.ARTICLE_SUMMARIES_SUBDIR / CONFIG.INTERMEDIATE_SUBDIR
+        os.makedirs(intermediate_dir, exist_ok=True)
+        for i, paper in enumerate(papers_to_review):
+            s = verified_article_summaries[i]
+            if isinstance(s, dict) and s.get("unrevised_summary"):
+                (intermediate_dir / f"{g_primary_name}_PMID{paper['pmid']}_unrevised_summary.txt").write_text(s["unrevised_summary"])
+                if s.get("revision_list"):
+                    pd.DataFrame(s["revision_list"]).to_csv(
+                        intermediate_dir / f"{g_primary_name}_PMID{paper['pmid']}_revisions.csv", index=False)
 
         # Accumulate citation counts for main report
         for paper in papers_to_review:

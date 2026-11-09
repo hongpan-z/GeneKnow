@@ -142,20 +142,41 @@ def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title")
 
         # Check if this element has any *descendant* that is ALSO in `tags`.
         # If yes, then this element is a container (not a leaf); skip it.
+        # NOTE: descendants nested inside <fig>, <table-wrap>, or
+        # <supplementary-material> are treated as embedded objects,
+        # not structural children, so they are ignored here.
+        EMBEDDED_TAGS = ("fig", "table-wrap", "supplementary-material")
         has_paragraph_descendant = False
         for child in element.find_all():
             # skip self
             if child is element:
                 continue
             if child.name in tags:
+                # Skip descendants inside embedded objects — they are not
+                # structural children of the outer paragraph.
+                if child.find_parent(EMBEDDED_TAGS) is not None:
+                    continue
                 has_paragraph_descendant = True
                 break
 
         if has_paragraph_descendant:
             continue  # not a bottom-layer paragraph
 
-        # Otherwise, this element is a "leaf paragraph": extract its text
-        para = element.get_text(" ", strip=True)
+        # Otherwise, this element is a "leaf paragraph": extract its text.
+        # Exclude text from embedded objects (figures, tables, etc.)
+        text_parts = []
+        for node in element.descendants:
+            if isinstance(node, str):
+                excluded = False
+                for parent in node.parents:
+                    if parent is element:
+                        break
+                    if parent.name in EMBEDDED_TAGS:
+                        excluded = True
+                        break
+                if not excluded:
+                    text_parts.append(node)
+        para = " ".join(text_parts).strip()
         if para:
             paragraph_size = count_words(para)
             if paragraph_size <= upper_limit and paragraph_size >= lower_limit:

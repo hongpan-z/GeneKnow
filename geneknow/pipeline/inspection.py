@@ -4,14 +4,14 @@ import asyncio
 import logging
 from pathlib import Path
 import os
+import pandas as pd
 from openai import AsyncOpenAI
 
 from geneknow.core.config import CONFIG
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.llm.prompts import summarize_passage, summarize_article, verify_article_summary
-from geneknow.api.pmc import download_pmc_xml
-from geneknow.api.europepmc import download_europepmc_xml, format_apa_from_europepmc
-from geneknow.processing.retrieval import get_evidence_passages
+from geneknow.api.europepmc import format_apa_from_europepmc
+from geneknow.processing.retrieval import get_evidence_passages, download_paper_xml
 from geneknow.utils.helpers import (
     validate_project_name, initialize_output_files, resolve_gene_source,
     get_target_paper, write_report_entry, write_usage_entry, early_cancel,
@@ -75,22 +75,10 @@ async def async_inspect(args, locks_dict):
     target_pmcid = paper_metadata[0]["pmcid"]
 
     # read full text
-    full_text_return = await download_europepmc_xml(target_pmcid, europepmc_lock)
+    full_text_return = await download_paper_xml(target_pmcid, pmc_lock, europepmc_lock)
     if full_text_return["note"] != "":
         print(full_text_return["note"])
         return 1
-    xml_text = full_text_return["xml_text"]
-
-    # read full text
-    # try PMC download first, fallback to Europe PMC if it fails
-    full_text_return = await download_pmc_xml(target_pmcid, pmc_lock)
-    if full_text_return["note"] != "":
-        print(full_text_return["note"])
-        # PMC failed, try Europe PMC
-        full_text_return = await download_europepmc_xml(target_pmcid, europepmc_lock)
-        if full_text_return["note"] != "":
-            print(full_text_return["note"])
-            return 1
 
     xml_text = full_text_return["xml_text"]
 
@@ -166,10 +154,8 @@ async def async_inspect(args, locks_dict):
         print(
             f"[PMID {target_pmid}] Verifying the article summary for {g_primary_name}...")
         try:
-            veri_result = await verify_article_summary(
+            veri_summary, final_claims, revision_list = await verify_article_summary(
                 article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, tracker_lock, semaphore, model=model_used)
-            # Unpack the tuple: (verified_summary, final_claims, revision_list)
-            veri_summary = veri_result[0]
         except Exception:
             await early_cancel(project_dir, g_primary_name,
                                "An error occurred while verifying the summary.",
@@ -183,6 +169,14 @@ async def async_inspect(args, locks_dict):
                                report_dict, tracker, out_report_lock, out_usage_lock, "inspect",
                                error_genes, error_genes_lock)
             return None
+
+        # save unrevised summary and revisions to intermediate folder
+        intermediate_dir = project_dir / CONFIG.INTERMEDIATE_SUBDIR
+        os.makedirs(intermediate_dir, exist_ok=True)
+        (intermediate_dir / f"{g_primary_name}_PMID{target_pmid}_unrevised_summary.txt").write_text(article_summary)
+        if revision_list:
+            pd.DataFrame(revision_list).to_csv(
+                intermediate_dir / f"{g_primary_name}_PMID{target_pmid}_revisions.csv", index=False)
 
         report_dict["Summary"] = veri_summary
         # Use helper functions for output

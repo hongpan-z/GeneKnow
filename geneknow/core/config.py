@@ -26,6 +26,7 @@ class GeneKnowConfig:
     SYNOPSES_SUBDIR: str = "synopses"
     ARTICLE_SUMMARIES_SUBDIR: str = "article_summaries"
     EVIDENCE_PASSAGES_SUBDIR: str = "evidence_passages"
+    INTERMEDIATE_SUBDIR: str = "intermediate"
 
 
 # Global configuration instance

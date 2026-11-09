@@ -612,10 +612,7 @@ async def apply_revisions_to_summary(
         Returns original summary if revision_list is empty.
     """
     if len(revision_list) == 0:
-        print("No revisions to apply")
         return summary
-
-    print("Applying revisions to summary...")
 
     async with semaphore:
         response = await client.responses.create(
@@ -751,6 +748,11 @@ async def verify_article_summary(target_summary, passages: pd.core.series.Series
         tracker_lock=tracker_lock,
         model=model
     )
+
+    if len(revision_list) == 0:
+        print("No revisions to apply")
+    else:
+        print(f"{len(revision_list)} revision(s) were applied")
 
     if verbose:
         print("Verified summary:")
