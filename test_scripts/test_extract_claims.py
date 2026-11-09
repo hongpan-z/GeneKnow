@@ -28,7 +28,7 @@ if __name__ == "__main__":
         openai_semaphore,
         tracker,
         tracker_lock,
-        "gpt-5-mini",
+        CONFIG.DEFAULT_MODEL,
         max_attempts=2
     ))
 

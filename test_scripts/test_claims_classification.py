@@ -1,226 +1,172 @@
 """
-Unit tests for the classify_claims function in llm/prompts.py
-
-This is a pure function that doesn't require any external dependencies,
-making it straightforward to test.
+Unit tests for classify_claims and generate_revision_list in llm/prompts.py.
 """
 import pytest
 
-from geneknow.llm.prompts import classify_claims
+from geneknow.llm.prompts import classify_claims, generate_revision_list
+
+
+def report(*flags):
+    return [
+        {"id": i, "flag": flag, "new": ""}
+        for i, flag in enumerate(flags, start=1)
+    ]
 
 
 class TestClassifyClaims:
-    """Test cases for the classify_claims function."""
+    """Test cases for classify_claims."""
 
     @pytest.fixture
     def sample_claims(self):
-        """Create sample claims for testing."""
         return [
             {"id": 1, "claim": "Gene A regulates cell type B"},
             {"id": 2, "claim": "Gene A is expressed in tissue X"},
-            {"id": 3, "claim": "Gene A promotes differentiation"}
+            {"id": 3, "claim": "Gene A promotes differentiation"},
         ]
 
-    def test_all_claims_supported_no_modifications(self, sample_claims):
-        """Test when all claims are supported without modifications."""
-        # All claims supported, no comments
+    def test_all_claims_supported(self, sample_claims):
         veri_report_list = [
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "", "cmt": ""}
-            ],
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "", "cmt": ""}
-            ]
+            report("yes", "yes", "yes"),
+            report("yes", "yes", "yes"),
         ]
 
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
+        result = classify_claims(sample_claims, veri_report_list)
 
-        assert len(delete_cids) == 0
-        assert len(modify_cids) == 0
-        assert len(keep_cids) == 3
-        assert keep_cids == [1, 2, 3]
+        assert result == {"delete_cids": [], "revise_cids": [], "keep_cids": [1, 2, 3]}
 
     def test_all_claims_unsupported(self, sample_claims):
-        """Test when all claims are unsupported across all passages."""
         veri_report_list = [
-            [
-                {"id": 1, "support": "no", "new": "", "cmt": ""},
-                {"id": 2, "support": "no", "new": "", "cmt": ""},
-                {"id": 3, "support": "no", "new": "", "cmt": ""}
-            ],
-            [
-                {"id": 1, "support": "no", "new": "", "cmt": ""},
-                {"id": 2, "support": "no", "new": "", "cmt": ""},
-                {"id": 3, "support": "no", "new": "", "cmt": ""}
-            ]
+            report("no", "no", "no"),
+            report("no", "no", "no"),
         ]
 
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
+        result = classify_claims(sample_claims, veri_report_list)
 
-        assert len(delete_cids) == 3
-        assert len(modify_cids) == 0
-        assert len(keep_cids) == 0
-        assert delete_cids == [1, 2, 3]
+        assert result == {"delete_cids": [1, 2, 3], "revise_cids": [], "keep_cids": []}
 
     def test_mixed_support_across_passages(self, sample_claims):
-        """Test when claims have mixed support across different passages."""
-        # Claim 1: supported in both -> keep
-        # Claim 2: supported in one, unsupported in other -> keep (not all 'no')
-        # Claim 3: unsupported in both -> delete
         veri_report_list = [
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "no", "new": "", "cmt": ""}
-            ],
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},
-                {"id": 2, "support": "no", "new": "", "cmt": ""},
-                {"id": 3, "support": "no", "new": "", "cmt": ""}
-            ]
+            report("yes", "yes", "no"),
+            report("yes", "no", "no"),
         ]
 
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
+        result = classify_claims(sample_claims, veri_report_list)
 
-        assert len(delete_cids) == 1
-        assert delete_cids == [3]
-        assert len(keep_cids) == 2
-        assert 1 in keep_cids and 2 in keep_cids
-        assert len(modify_cids) == 0
+        assert result["keep_cids"] == [1, 2]
+        assert result["delete_cids"] == [3]
+        assert result["revise_cids"] == []
 
-    def test_claims_need_modification(self, sample_claims):
-        """Test when claims need modification (have comments)."""
+    def test_partial_claims_are_revised(self, sample_claims):
         veri_report_list = [
-            [
-                {"id": 1, "support": "yes", "new": "Gene A regulates cell type B during development", 
-                 "cmt": "Add developmental context"},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "", "cmt": ""}
-            ],
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},  # No comment here
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "", "cmt": ""}
-            ]
+            report("yes", "partial", "no"),
+            report("yes", "partial", "no"),
         ]
 
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
+        result = classify_claims(sample_claims, veri_report_list)
 
-        # Claim 1 has a comment in at least one report -> modify
-        assert len(modify_cids) == 1
-        assert modify_cids == [1]
-        assert len(delete_cids) == 0
-        assert len(keep_cids) == 2
+        assert result["keep_cids"] == [1]
+        assert result["revise_cids"] == [2]
+        assert result["delete_cids"] == [3]
 
-    def test_modification_takes_precedence_over_deletion(self, sample_claims):
-        """Test that modify takes precedence over delete when both conditions apply."""
-        # Claim 1: unsupported in all but has comment in one -> should be modify (not delete)
+    def test_any_yes_takes_precedence_over_partial(self, sample_claims):
         veri_report_list = [
-            [
-                {"id": 1, "support": "no", "new": "Modified claim 1", "cmt": "Needs modification"},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "no", "new": "", "cmt": ""}
-            ],
-            [
-                {"id": 1, "support": "no", "new": "", "cmt": ""},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "no", "new": "", "cmt": ""}
-            ]
+            report("yes", "partial", "partial"),
+            report("partial", "partial", "partial"),
         ]
 
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
+        result = classify_claims(sample_claims, veri_report_list)
 
-        # Claim 1: unsupported everywhere BUT has a comment -> modify
-        assert 1 in modify_cids
-        # Claim 3: unsupported everywhere and no comment -> delete
-        assert 3 in delete_cids
-        # Claim 2: supported -> keep
-        assert 2 in keep_cids
+        assert result["keep_cids"] == [1]
+        assert result["revise_cids"] == [2, 3]
 
-    def test_single_passage_report(self, sample_claims):
-        """Test classification with only one verification report (one passage)."""
+    def test_partial_with_no_yes_is_revised(self, sample_claims):
         veri_report_list = [
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},
-                {"id": 2, "support": "no", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "Modified claim", "cmt": "Needs context"}
-            ]
+            report("partial", "no", "no"),
+            report("no", "no", "no"),
         ]
 
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
+        result = classify_claims(sample_claims, veri_report_list)
 
-        assert delete_cids == [2]
-        assert modify_cids == [3]
-        assert keep_cids == [1]
-
-    def test_multiple_passages_modification_consensus(self, sample_claims):
-        """Test when multiple passages suggest modifications for the same claim."""
-        veri_report_list = [
-            [
-                {"id": 1, "support": "yes", "new": "Modified 1a", "cmt": "Context A"},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "", "cmt": ""}
-            ],
-            [
-                {"id": 1, "support": "yes", "new": "Modified 1b", "cmt": "Context B"},
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "", "cmt": ""}
-            ],
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},  # No modification
-                {"id": 2, "support": "yes", "new": "", "cmt": ""},
-                {"id": 3, "support": "yes", "new": "", "cmt": ""}
-            ]
-        ]
-
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
-
-        # Claim 1 has comments in some reports -> modify
-        assert 1 in modify_cids
-        assert len(modify_cids) == 1
+        assert result["revise_cids"] == [1]
+        assert result["delete_cids"] == [2, 3]
+        assert result["keep_cids"] == []
 
     def test_empty_claims(self):
-        """Test classification with empty claims list."""
-        claims = []
-        veri_report_list = []
+        result = classify_claims([], [])
 
-        delete_cids, modify_cids, keep_cids = classify_claims(claims, veri_report_list)
+        assert result == {"delete_cids": [], "revise_cids": [], "keep_cids": []}
 
-        assert delete_cids == []
-        assert modify_cids == []
-        assert keep_cids == []
 
-    def test_complex_scenario(self, sample_claims):
-        """Test a complex scenario with all three categories."""
-        veri_report_list = [
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},  # Fully supported
-                {"id": 2, "support": "yes", "new": "Modified 2", "cmt": "Needs tissue info"},  # Needs mod
-                {"id": 3, "support": "no", "new": "", "cmt": ""}   # Not supported
-            ],
-            [
-                {"id": 1, "support": "yes", "new": "", "cmt": ""},  # Fully supported
-                {"id": 2, "support": "no", "new": "", "cmt": ""},   # Not supported (but has mod in other)
-                {"id": 3, "support": "no", "new": "", "cmt": ""}   # Not supported
-            ]
+class TestGenerateRevisionList:
+    """Test cases for generate_revision_list."""
+
+    @pytest.fixture
+    def sample_claims(self):
+        return [
+            {"id": 1, "claim": "Gene A regulates cell type B"},
+            {"id": 2, "claim": "Gene A is expressed in tissue X"},
+            {"id": 3, "claim": "Gene A promotes differentiation"},
         ]
 
-        delete_cids, modify_cids, keep_cids = classify_claims(sample_claims, veri_report_list)
+    def test_deletes_and_revisions(self, sample_claims):
+        veri_report_list = [
+            [
+                {"id": 1, "flag": "yes", "new": ""},
+                {"id": 2, "flag": "partial", "new": "Gene A is expressed in tissue X during development"},
+                {"id": 3, "flag": "no", "new": ""},
+            ]
+        ]
+        classification = {"delete_cids": [3], "revise_cids": [2], "keep_cids": [1]}
 
-        # Claim 1: supported everywhere, no comments -> keep
-        assert 1 in keep_cids
-        # Claim 2: has a comment in first report -> modify (takes precedence)
-        assert 2 in modify_cids
-        # Claim 3: unsupported everywhere, no comments -> delete
-        assert 3 in delete_cids
+        revision_list, final_claims = generate_revision_list(
+            sample_claims, veri_report_list, classification
+        )
 
-        assert len(keep_cids) == 1
-        assert len(modify_cids) == 1
-        assert len(delete_cids) == 1
+        assert revision_list == [
+            {"id": 3, "old": "Gene A promotes differentiation", "new": ""},
+            {
+                "id": 2,
+                "old": "Gene A is expressed in tissue X",
+                "new": "Gene A is expressed in tissue X during development",
+            },
+        ]
+        assert final_claims == [
+            {"id": 1, "claim": "Gene A regulates cell type B"},
+            {"id": 2, "claim": "Gene A is expressed in tissue X during development"},
+        ]
+
+    def test_picks_most_similar_revision(self, sample_claims):
+        veri_report_list = [
+            [
+                {"id": 1, "flag": "partial", "new": "Gene A regulates cell type B in the brain"},
+                {"id": 2, "flag": "yes", "new": ""},
+                {"id": 3, "flag": "yes", "new": ""},
+            ],
+            [
+                {"id": 1, "flag": "partial", "new": "Gene A regulates cell type B during development"},
+                {"id": 2, "flag": "yes", "new": ""},
+                {"id": 3, "flag": "yes", "new": ""},
+            ],
+        ]
+        classification = {"delete_cids": [], "revise_cids": [1], "keep_cids": [2, 3]}
+
+        revision_list, final_claims = generate_revision_list(
+            sample_claims, veri_report_list, classification
+        )
+
+        assert len(revision_list) == 1
+        assert "during development" in revision_list[0]["new"]
+        assert final_claims[0]["claim"] == revision_list[0]["new"]
+
+    def test_no_revisions_returns_original_claims(self, sample_claims):
+        classification = {"delete_cids": [], "revise_cids": [], "keep_cids": [1, 2, 3]}
+
+        revision_list, final_claims = generate_revision_list(
+            sample_claims, [], classification
+        )
+
+        assert revision_list == []
+        assert final_claims == sample_claims
 
 
 if __name__ == "__main__":

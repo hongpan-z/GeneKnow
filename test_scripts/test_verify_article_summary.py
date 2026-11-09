@@ -25,4 +25,4 @@ if __name__ == "__main__":
     openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
 
     revised_summary = asyncio.run(verify_article_summary(target_summary, passages, tracker,
-                                  prompt_paramters, tracker_lock, openai_semaphore, model="gpt-5-mini", verbose=True))
+                                  prompt_paramters, tracker_lock, openai_semaphore, model=CONFIG.DEFAULT_MODEL, verbose=True))

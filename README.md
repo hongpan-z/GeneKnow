@@ -51,6 +51,24 @@ $env:OPENAI_API_KEY="sk-..."
 $env:ELSEVIER_API_KEY="..."
 ```
 
+### LLM configuration (optional)
+
+GeneKnow uses the OpenAI Responses API. The model and client behavior can be
+configured with environment variables or CLI flags (`--model` / `--base-url`).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `OPENAI_API_KEY` | — | **Required.** OpenAI API key. |
+| `OPENAI_MODEL` | `gpt-5-mini` | Model used for all LLM calls. Overridden by `--model`. |
+| `OPENAI_BASE_URL` | OpenAI API | Optional OpenAI-compatible base URL. Overridden by `--base-url`. |
+| `OPENAI_TIMEOUT` | `120` | Request timeout in seconds. |
+| `OPENAI_MAX_RETRIES` | `3` | SDK retry count for failed requests. |
+| `OPENAI_SEMAPHORE_LIMIT` | `100` | Maximum concurrent LLM requests. |
+
+Responses are sent with `store=false`, so they are not retained by the API for
+later retrieval. Prompt caching is unaffected by this setting. Structured JSON
+outputs are requested with JSON Schema (`text.format`).
+
 ---
 
 
@@ -85,6 +103,8 @@ geneknow discover \
 | `-n, --name` | **Required.** Project name (alphanumeric, hyphens, underscores only). Output goes to `outdir/name/`. |
 | `-o, --outdir` | Output directory. Defaults to the current directory. |
 | `-s, --species` | Species for gene-alias lookup. Default: `human`. |
+| `--model` | OpenAI model to use. Default: `OPENAI_MODEL` or `gpt-5-mini`. |
+| `--base-url` | Optional OpenAI-compatible base URL. Default: `OPENAI_BASE_URL` or the OpenAI API. |
 | `--max-papers` | Max papers to review per gene. Default: `3`. |
 | `--max-passages` | Max evidence passages to review per paper. Default: `3`. |
 | `--search-engine` | `pubmed` (default), `europepmc`, or `scopus`. Requires `ELSEVIER_API_KEY` when using Scopus. |
@@ -123,6 +143,8 @@ geneknow inspect \
 | `-n, --name` | **Required.** Project name (alphanumeric, hyphens, underscores only). Output goes to `outdir/name/`. |
 | `-o, --outdir` | Output directory. Defaults to the current directory. |
 | `-s, --species` | Species for gene-alias lookup. Default: `human`. |
+| `--model` | OpenAI model to use. Default: `OPENAI_MODEL` or `gpt-5-mini`. |
+| `--base-url` | Optional OpenAI-compatible base URL. Default: `OPENAI_BASE_URL` or the OpenAI API. |
 | `--max-passages` | Max evidence passages to review per paper. Default: `3`. |
 | `--pmid` | PubMed ID of the target paper. |
 | `--pmcid` | PubMed Central ID of the target paper. |

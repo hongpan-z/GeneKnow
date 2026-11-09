@@ -30,7 +30,7 @@ if __name__ == "__main__":
         tracker,
         tracker_lock,
         openai_semaphore,
-        "gpt-5-mini"
+        CONFIG.DEFAULT_MODEL
     ))
 
     print(f"Input Summary: {summary}")
