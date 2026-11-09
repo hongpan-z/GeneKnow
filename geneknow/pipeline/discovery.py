@@ -60,7 +60,7 @@ async def async_discover(args, locks_dict, search_dispatch):
     g_list = resolve_gene_source(args)
 
     # optional parameters
-    model_used = CONFIG.DEFAULT_MODEL
+    model_used = getattr(args, "model", None) or CONFIG.DEFAULT_MODEL
 
     # Initialize output files and directories
     await initialize_output_files(project_dir, "discover")
@@ -69,9 +69,19 @@ async def async_discover(args, locks_dict, search_dispatch):
     error_genes = []
 
     # Load API key from environment variable
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        logger.error("OPENAI_API_KEY environment variable is not set.")
+        return 1
+
+    base_url = getattr(args, "base_url", None) or CONFIG.OPENAI_BASE_URL
     client_async = AsyncOpenAI(
-        api_key=os.getenv("OPENAI_API_KEY"))
-    # at most N ChatGPT calls will be executed at the same time
+        api_key=api_key,
+        base_url=base_url,
+        timeout=CONFIG.REQUEST_TIMEOUT,
+        max_retries=CONFIG.MAX_RETRIES,
+    )
+    # at most N LLM calls will be executed at the same time
     openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
 
     async def per_gene_discover(g_primary_name, args, client, semaphore, error_genes, citations_map):

@@ -1,4 +1,5 @@
 from openai import AsyncOpenAI
+from geneknow.core.config import CONFIG
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.processing.text import generate_prompt_insert, jaccard_similarity
 import json
@@ -87,7 +88,7 @@ def has_sequential_ids(items: Iterable[Mapping[str, Any]]) -> Tuple[bool, str]:
     return True
 
 
-async def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
+async def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model=CONFIG.DEFAULT_MODEL):
     """
     Ask GPT-5 to summarize the facts that involve both gene and context only based on a given passage.
     If no function is revealed, return "no function revealed".
@@ -133,7 +134,7 @@ Output:
     return response.output_text
 
 
-async def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
+async def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model=CONFIG.DEFAULT_MODEL):
     """
     Combine multiple summaries into a final summary.
     If all summaries are 'no function revealed', return 'no function revealed'.
@@ -196,7 +197,7 @@ async def extract_claims(
     semaphore: asyncio.Semaphore,
     tracker: GPTUsageTracker,
     tracker_lock: asyncio.Lock,
-    model: str = "gpt-5-mini",
+    model: str = CONFIG.DEFAULT_MODEL,
     max_attempts: int = 2
 ) -> list:
     """
@@ -290,7 +291,7 @@ async def verify_claims_against_passage(
     semaphore: asyncio.Semaphore,
     tracker: GPTUsageTracker,
     tracker_lock: asyncio.Lock,
-    model: str = "gpt-5-mini",
+    model: str = CONFIG.DEFAULT_MODEL,
     max_attempts: int = 2
 ) -> list:
     """
@@ -413,7 +414,7 @@ async def verify_claims_against_passages(
     semaphore: asyncio.Semaphore,
     tracker: GPTUsageTracker,
     tracker_lock: asyncio.Lock,
-    model: str = "gpt-5-mini"
+    model: str = CONFIG.DEFAULT_MODEL
 ) -> list:
     """
     Verify claims against multiple evidence passages in parallel.
@@ -591,7 +592,7 @@ async def apply_revisions_to_summary(
     semaphore: asyncio.Semaphore,
     tracker: GPTUsageTracker,
     tracker_lock: asyncio.Lock,
-    model: str = "gpt-5-mini"
+    model: str = CONFIG.DEFAULT_MODEL
 ) -> str:
     """
     Apply revisions to a summary by deleting and/or modifying claims.
@@ -648,7 +649,7 @@ async def apply_revisions_to_summary(
     return response.output_text
 
 
-async def verify_article_summary(target_summary, passages: pd.core.series.Series, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini", verbose=False):
+async def verify_article_summary(target_summary, passages: pd.core.series.Series, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model=CONFIG.DEFAULT_MODEL, verbose=False):
     """
     Verify and correct an article summary against source passages.
 
@@ -768,7 +769,7 @@ async def categorize_claims(
     semaphore: asyncio.Semaphore,
     tracker: GPTUsageTracker,
     tracker_lock: asyncio.Lock,
-    model: str = "gpt-5-mini",
+    model: str = CONFIG.DEFAULT_MODEL,
     max_attempts: int = 2
 ) -> list:
     """
@@ -867,7 +868,7 @@ async def generate_brief_from_summary(
     tracker: GPTUsageTracker,
     tracker_lock: asyncio.Lock,
     semaphore: asyncio.Semaphore,
-    model: str = "gpt-5-mini",
+    model: str = CONFIG.DEFAULT_MODEL,
     max_attempts: int = 2
 ) -> dict:
     """
@@ -968,7 +969,7 @@ async def generate_synopsis_from_briefs(
     tracker: GPTUsageTracker,
     tracker_lock: asyncio.Lock,
     semaphore: asyncio.Semaphore,
-    model: str = "gpt-5-mini"
+    model: str = CONFIG.DEFAULT_MODEL
 ) -> str:
     """
     Synthesize multiple briefs into a coherent synopsis with in-text citations.
@@ -1049,7 +1050,7 @@ Writing Constraints:
     return synopsis
 
 
-async def generate_synopsis(summaries: list, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model="gpt-5-mini"):
+async def generate_synopsis(summaries: list, tracker: GPTUsageTracker, prompt_paramters: dict, tracker_lock, semaphore, model=CONFIG.DEFAULT_MODEL):
     '''
     Generate synopsis based on multiple article summaries and add citations
     input summaries: [{{"id": <pmid>, "summary": <str>, "note": <str>}},...]

@@ -1,5 +1,6 @@
 """Configuration constants for geneknow."""
 
+import os
 from dataclasses import dataclass
 
 
@@ -8,8 +9,13 @@ class GeneKnowConfig:
     """Configuration constants for geneknow CLI tool."""
 
     # API settings
-    OPENAI_SEMAPHORE_LIMIT: int = 100
-    DEFAULT_MODEL: str = "gpt-5-mini"
+    OPENAI_SEMAPHORE_LIMIT: int = int(
+        os.getenv("OPENAI_SEMAPHORE_LIMIT", "100"))
+    DEFAULT_MODEL: str = os.getenv("OPENAI_MODEL") or "gpt-5-mini"
+    OPENAI_BASE_URL: str | None = os.getenv("OPENAI_BASE_URL") or None
+    OPENAI_STORE: bool = False
+    REQUEST_TIMEOUT: float = float(os.getenv("OPENAI_TIMEOUT", "120"))
+    MAX_RETRIES: int = int(os.getenv("OPENAI_MAX_RETRIES", "3"))
 
     # Retrieval defaults
     DEFAULT_MAX_PAPERS: int = 3

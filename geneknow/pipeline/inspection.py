@@ -52,7 +52,7 @@ async def async_inspect(args, locks_dict):
     ct_all_names = args.context
 
     # optional parameters
-    model_used = CONFIG.DEFAULT_MODEL
+    model_used = getattr(args, "model", None) or CONFIG.DEFAULT_MODEL
 
     # Initialize output files and directories
     await initialize_output_files(project_dir, "inspect")
@@ -61,8 +61,18 @@ async def async_inspect(args, locks_dict):
     g_list = resolve_gene_source(args)
 
     # Load API key from environment variable
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        logger.error("OPENAI_API_KEY environment variable is not set.")
+        return 1
+
+    base_url = getattr(args, "base_url", None) or CONFIG.OPENAI_BASE_URL
     client_async = AsyncOpenAI(
-        api_key=os.getenv("OPENAI_API_KEY"))
+        api_key=api_key,
+        base_url=base_url,
+        timeout=CONFIG.REQUEST_TIMEOUT,
+        max_retries=CONFIG.MAX_RETRIES,
+    )
     openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
 
     # Initialize error genes tracking

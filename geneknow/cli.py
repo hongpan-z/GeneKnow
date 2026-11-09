@@ -116,6 +116,18 @@ def build_parser() -> argparse.ArgumentParser:
         help='Species for gene-alias lookup. Default: human.'
     )
     p_discover.add_argument(
+        "--model",
+        type=str,
+        default=CONFIG.DEFAULT_MODEL,
+        help='OpenAI model to use. Default: env OPENAI_MODEL or gpt-5-mini.'
+    )
+    p_discover.add_argument(
+        "--base-url",
+        type=str,
+        default=None,
+        help='Optional OpenAI-compatible base URL. Default: env OPENAI_BASE_URL or the OpenAI API.'
+    )
+    p_discover.add_argument(
         "--max-papers",
         type=int,
         default=CONFIG.DEFAULT_MAX_PAPERS,
@@ -194,6 +206,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default="human",
         help='Species for gene-alias lookup. Default: human.'
+    )
+    p_inspect.add_argument(
+        "--model",
+        type=str,
+        default=CONFIG.DEFAULT_MODEL,
+        help='OpenAI model to use. Default: env OPENAI_MODEL or gpt-5-mini.'
+    )
+    p_inspect.add_argument(
+        "--base-url",
+        type=str,
+        default=None,
+        help='Optional OpenAI-compatible base URL. Default: env OPENAI_BASE_URL or the OpenAI API.'
     )
     p_inspect.add_argument(
         "--max-passages",
