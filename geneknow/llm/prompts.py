@@ -10,44 +10,65 @@ import pandas as pd
 
 CLAIM_SCHEMA = {
     "title": "ClaimsObject",
-    "type": "array",
-    "items": {
-        "type": "object",
-        "required": ["id", "claim"],
-        "additionalProperties": False,
-        "properties": {
-            "id": {"type": "integer"},
-            "claim": {"type": "string"}
+    "type": "object",
+    "required": ["claims"],
+    "additionalProperties": False,
+    "properties": {
+        "claims": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "claim"],
+                "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "integer"},
+                    "claim": {"type": "string"}
+                }
+            }
         }
     }
 }
 
 VERI_SCHEMA = {
     "title": "VeriObject",
-    "type": "array",
-    "items": {
-        "type": "object",
-        "required": ["id", "flag", "new"],
-        "additionalProperties": False,
-        "properties": {
-            "id": {"type": "integer"},
-            "flag": {"type": "string", "enum": ["yes", "no", "partial"]},
-            "new": {"type": "string"}
+    "type": "object",
+    "required": ["reports"],
+    "additionalProperties": False,
+    "properties": {
+        "reports": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "flag", "new"],
+                "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "integer"},
+                    "flag": {"type": "string", "enum": ["yes", "no", "partial"]},
+                    "new": {"type": "string"}
+                }
+            }
         }
     }
 }
 
 CATEGORY_SCHEMA = {
     "title": "CategoryObject",
-    "type": "array",
-    "items": {
-        "type": "object",
-        "required": ["id", "claim", "category"],
-        "additionalProperties": False,
-        "properties": {
-            "id": {"type": "integer"},
-            "claim": {"type": "string"},
-            "category": {"type": "string", "enum": ["role", "context", "mechanism", "outcome", "other"]}
+    "type": "object",
+    "required": ["claims"],
+    "additionalProperties": False,
+    "properties": {
+        "claims": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["id", "claim", "category"],
+                "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "integer"},
+                    "claim": {"type": "string"},
+                    "category": {"type": "string", "enum": ["role", "context", "mechanism", "outcome", "other"]}
+                }
+            }
         }
     }
 }
@@ -62,6 +83,33 @@ BRIEF_SCHEMA = {
         "brief": {"type": "string"}
     }
 }
+
+
+def _parse_json_response(text: str) -> Any:
+    """Parse a JSON value from model output, tolerating Markdown code fences."""
+    if not text or not text.strip():
+        raise json.JSONDecodeError("Empty response", text or "", 0)
+
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        lines = cleaned.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip().startswith("```"):
+            lines = lines[:-1]
+        cleaned = "\n".join(lines).strip()
+
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        starts = [i for i in (cleaned.find("{"), cleaned.find("[")) if i != -1]
+        if not starts:
+            raise
+        start = min(starts)
+        end = max(cleaned.rfind("}"), cleaned.rfind("]"))
+        if end <= start:
+            raise
+        return json.loads(cleaned[start:end + 1])
 
 
 def has_sequential_ids(items: Iterable[Mapping[str, Any]]) -> Tuple[bool, str]:
@@ -100,6 +148,7 @@ async def summarize_passage(passage: str, tracker: GPTUsageTracker, prompt_param
     async with semaphore:
         response = await client.responses.create(
             model=model,
+            store=CONFIG.OPENAI_STORE,
             input=[{"role": "system",
                     "content": "You are a concise academic assistant. You summarize ONLY from the provided context. Do not add facts or world knowledge. Use plain English, avoid speculation."},
                    {"role": "developer",
@@ -152,6 +201,7 @@ async def summarize_article(passage_summaries, tracker: GPTUsageTracker, prompt_
     async with semaphore:
         response = await client.responses.create(
             model=model,
+            store=CONFIG.OPENAI_STORE,
             input=[{"role": "system",
                     "content": "You are a concise academic assistant. You summarize ONLY from the provided context. Do not add facts or world knowledge. Use plain English, avoid speculation."},
                    {"role": "developer",
@@ -224,6 +274,15 @@ async def extract_claims(
         async with semaphore:
             response = await client.responses.create(
                 model=model,
+                store=CONFIG.OPENAI_STORE,
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "claims",
+                        "schema": CLAIM_SCHEMA,
+                        "strict": True,
+                    }
+                },
                 input=[{"role": "system",
                         "content": "You are a claim extractor. Extract atomic, checkable claims that (1) preserve the original meaning, (2) add no external info, (3) avoid redundancy/overlap, and (4) collectively cover the entire source."},
                        {"role": "developer",
@@ -236,23 +295,24 @@ Instructions:
 - Split long or compound sentences into multiple claims.
 - Each claim must be self-contained and interpretable in isolation, restate necessary constraints, context, and entity names explicitly
 - Use the fewest non-overlapping claims needed to fully cover the text.
-- Return the extracted claims with sequential ids in a JSON array, example:
-[
-    {
-        "id" : 1,
-        "claim" : "claim1"
-    },
-    {
-        "id" : 2,
-        "claim" : "claim2"
-    },
-    {
-        "id" : 3,
-        "claim" : "claim3"
-    }
-]
-- Retrun the following blank JSON array, if no claims was extracted or the source text is blank:
-[]
+- Return the extracted claims with sequential ids in a JSON object with a "claims" array, example:
+{
+    "claims": [
+        {
+            "id": 1,
+            "claim": "claim1"
+        },
+        {
+            "id": 2,
+            "claim": "claim2"
+        },
+        {
+            "id": 3,
+            "claim": "claim3"
+        }
+    ]
+}
+- Return {"claims": []} if no claims were extracted or the source text is blank.
                                     """},
                        {"role": "user",
                         "content": [
@@ -266,13 +326,19 @@ Instructions:
 
         async with tracker_lock:
             tracker.update(response.usage)
-        claims = json.loads(response.output_text)
+
+        try:
+            parsed = _parse_json_response(response.output_text)
+        except json.JSONDecodeError:
+            continue
 
         # Validate output format
         try:
-            jsonschema.validate(instance=claims, schema=CLAIM_SCHEMA)
+            jsonschema.validate(instance=parsed, schema=CLAIM_SCHEMA)
         except jsonschema.exceptions.ValidationError:
             continue
+
+        claims = parsed["claims"]
 
         # Check if ids are sequential
         if not has_sequential_ids(claims):
@@ -320,6 +386,15 @@ async def verify_claims_against_passage(
         async with semaphore:
             response = await client.responses.create(
                 model=model,
+                store=CONFIG.OPENAI_STORE,
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "reports",
+                        "schema": VERI_SCHEMA,
+                        "strict": True,
+                    }
+                },
                 input=[{"role": "system",
                         "content": "You are acdemic fact checker. You verify the authenticity and accuracy of claims based on the given evidence. Do not add facts or world knowledge that are not mentioned by the evidence"},
                        {"role": "developer",
@@ -347,29 +422,30 @@ Judging Rules (STRICT):
 2. the evidence does not contain any relevant phrases of the claim
 - If one claim is unsupported, or completely supported without any necessay revisions, do not return a new claim.
 - Avoid making inferences based on anything other than the evidence.
-- Return the claim ids, support judgement, and revised claims in a JSON array, 
+- Return the claim ids, support judgement, and revised claims in a JSON object with a "reports" array,
 template:
-[{"id": <same>, "flag": <yes or no or partial>, "new": <new claim>},...]
+{"reports": [{"id": <same>, "flag": <yes or no or partial>, "new": <new claim>}, ...]}
 example:
-[
 {
-    "id" : 1,
-    "flag" : "yes",
-    "new": ""
-},
-{
-    "id" : 2,
-    "flag" : "no",
-    "new": ""
-},
-{
-    "id" : 3,
-    "flag" : "partial",
-    "new": "Gene A is specifically expressed in cell type B during early development"
+    "reports": [
+        {
+            "id": 1,
+            "flag": "yes",
+            "new": ""
+        },
+        {
+            "id": 2,
+            "flag": "no",
+            "new": ""
+        },
+        {
+            "id": 3,
+            "flag": "partial",
+            "new": "Gene A is specifically expressed in cell type B during early development"
+        }
+    ]
 }
-]
-- Retrun the following blank JSON array, if no claims was extracted or the source text is blank:
-[]
+- Return {"reports": []} if no claims were provided or the source text is blank.
                                     """},
                        {"role": "user",
                         "content": [
@@ -383,16 +459,21 @@ example:
                         }]
             )
 
-        veri_report = json.loads(response.output_text)
+        try:
+            parsed = _parse_json_response(response.output_text)
+        except json.JSONDecodeError:
+            continue
 
         async with tracker_lock:
             tracker.update(response.usage)
 
         # Validate output format
         try:
-            jsonschema.validate(instance=veri_report, schema=VERI_SCHEMA)
+            jsonschema.validate(instance=parsed, schema=VERI_SCHEMA)
         except jsonschema.exceptions.ValidationError:
             continue
+
+        veri_report = parsed["reports"]
 
         # Check if ids are sequential
         if not has_sequential_ids(veri_report):
@@ -618,6 +699,7 @@ async def apply_revisions_to_summary(
     async with semaphore:
         response = await client.responses.create(
             model=model,
+            store=CONFIG.OPENAI_STORE,
             input=[{"role": "system",
                     "content": "You are a concise academic assistant. You edit a given text based on instructions. Use plain English, avoid speculation. Do not add facts or world knowledge."},
                    {"role": "developer",
@@ -797,6 +879,15 @@ async def categorize_claims(
         async with semaphore:
             response = await client.responses.create(
                 model=model,
+                store=CONFIG.OPENAI_STORE,
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "categories",
+                        "schema": CATEGORY_SCHEMA,
+                        "strict": True,
+                    }
+                },
                 input=[{"role": "system",
                         "content": "You are a biomedical claim categorizer. You analyze scientific claims and classify them into predefined categories based on their content. Be precise and consistent in your categorizations."},
                        {"role": "developer",
@@ -810,20 +901,22 @@ Instructions:
   4. "outcome" - Downstream effects, phenotypic consequences, or other observations (e.g., "promotes neuronal differentiation", "leads to apoptosis", "results in increased cell proliferation")
   5. "other" - Claims that don't fit any of the above categories or are primarily methodological, background information, etc.
 - Preserve the original claim text and IDs exactly.
-- Return the results as a JSON array with the following format:
-[
-    {
-        "id": 1,
-        "claim": "original claim text",
-        "category": "role"
-    },
-    {
-        "id": 2,
-        "claim": "original claim text",
-        "category": "mechanism"
-    }
-]
-- Return an empty JSON array [] if no claims are provided or the input is blank.
+- Return the results as a JSON object with a "claims" array using the following format:
+{
+    "claims": [
+        {
+            "id": 1,
+            "claim": "original claim text",
+            "category": "role"
+        },
+        {
+            "id": 2,
+            "claim": "original claim text",
+            "category": "mechanism"
+        }
+    ]
+}
+- Return {"claims": []} if no claims are provided or the input is blank.
 - Ensure each claim is assigned exactly one category.
                         """},
                        {"role": "user",
@@ -836,17 +929,21 @@ Instructions:
                         }]
             )
 
-        categorized_claims = json.loads(response.output_text)
+        try:
+            parsed = _parse_json_response(response.output_text)
+        except json.JSONDecodeError:
+            continue
 
         async with tracker_lock:
             tracker.update(response.usage)
 
         # Validate output format
         try:
-            jsonschema.validate(instance=categorized_claims,
-                                schema=CATEGORY_SCHEMA)
+            jsonschema.validate(instance=parsed, schema=CATEGORY_SCHEMA)
         except jsonschema.exceptions.ValidationError:
             continue
+
+        categorized_claims = parsed["claims"]
 
         # Check if ids are sequential and match input
         if not has_sequential_ids(categorized_claims):
@@ -902,6 +999,15 @@ async def generate_brief_from_summary(
         async with semaphore:
             response = await client.responses.create(
                 model=model,
+                store=CONFIG.OPENAI_STORE,
+                text={
+                    "format": {
+                        "type": "json_schema",
+                        "name": "brief",
+                        "schema": BRIEF_SCHEMA,
+                        "strict": True,
+                    }
+                },
                 input=[{"role": "system",
                         "content": "You are a biomedical synthesis writer. You create concise, flowing summaries from scientific texts. Focus on capturing the essential narrative in minimal words."},
                        {"role": "developer",
@@ -951,7 +1057,7 @@ Example:
             tracker.update(response.usage)
 
         try:
-            brief_obj = json.loads(response.output_text)
+            brief_obj = _parse_json_response(response.output_text)
             jsonschema.validate(instance=brief_obj, schema=BRIEF_SCHEMA)
             return brief_obj
         except (json.JSONDecodeError, jsonschema.exceptions.ValidationError):
@@ -998,6 +1104,7 @@ async def generate_synopsis_from_briefs(
     async with semaphore:
         response = await client.responses.create(
             model=model,
+            store=CONFIG.OPENAI_STORE,
             input=[{"role": "system",
                     "content": f"You are a biomedical synthesis writer. You synthesize multiple brief summaries about {gene} in {context} into a coherent synopsis paragraph with proper citations. Use the original IDs provided for citations."},
                    {"role": "developer",
@@ -1068,6 +1175,7 @@ async def generate_synopsis(summaries: list, tracker: GPTUsageTracker, prompt_pa
     async with semaphore:
         response = await client.responses.create(
             model=model,
+            store=CONFIG.OPENAI_STORE,
             input=[{"role": "system",
                     "content": f"You are given multiple article summaries about the same topic: the functional relationship between {gene} and {context}. Merge them into ONE coherent synopsis written as a single paragraph (no bullet points). Do not add facts or world knowledge. Use plain English, avoid speculation."},
                    {"role": "developer",
