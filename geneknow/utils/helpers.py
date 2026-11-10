@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 # These are passed as parameters to avoid circular imports
 
 
+def write_text_utf8(path, text: str) -> None:
+    """Write text to a file using UTF-8 encoding."""
+    Path(path).write_text(text, encoding="utf-8")
+
+
 def resolve_gene_source(args: argparse.Namespace) -> list:
     """Resolve gene symbols from -g or -G arguments.
 
@@ -124,12 +129,12 @@ async def initialize_output_files(outdir: Path, mode: str) -> None:
 
         # Create report file with standardized header
         report_path = outdir / CONFIG.REPORT_FILENAME
-        with open(report_path, "w") as file:
+        with open(report_path, "w", encoding="utf-8") as file:
             file.write(",".join(CSV_HEADERS["report"]) + "\n")
 
         # Create usage file with standardized header
         usage_path = outdir / CONFIG.USAGE_FILENAME
-        with open(usage_path, "w") as file:
+        with open(usage_path, "w", encoding="utf-8") as file:
             file.write(",".join(CSV_HEADERS["usage"]) + "\n")
 
     except Exception as e:

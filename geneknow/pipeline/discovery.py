@@ -17,7 +17,8 @@ from geneknow.processing.html import generate_html_report, generate_paper_html_r
 from geneknow.processing.text import generate_query, format_synopsis
 from geneknow.utils.helpers import (
     validate_project_name, initialize_output_files, resolve_gene_source,
-    write_report_entry, write_usage_entry, early_cancel, prepare_gene_context
+    write_report_entry, write_usage_entry, early_cancel, prepare_gene_context,
+    write_text_utf8
 )
 
 logger = logging.getLogger(__name__)
@@ -244,8 +245,12 @@ async def async_discover(args, locks_dict, search_dispatch):
 
             # save synopsis
             print(f"{g_primary_name} synopsis finished")
-            with open(project_dir / CONFIG.SYNOPSES_SUBDIR / f"{g_primary_name}_synopsis.txt", "w") as file:
-                file.write(synopsis_text_integrated)
+            synopsis_path = project_dir / CONFIG.SYNOPSES_SUBDIR / f"{g_primary_name}_synopsis.txt"
+            try:
+                write_text_utf8(synopsis_path, synopsis_text_integrated)
+            except (OSError, UnicodeError) as e:
+                logger.error(
+                    f"Failed to write synopsis for {g_primary_name}: {e}")
         else:
             report_dict["Note"] = "Article summaries do not support the generation of synopsis."
 
@@ -268,7 +273,9 @@ async def async_discover(args, locks_dict, search_dispatch):
         for i, paper in enumerate(papers_to_review):
             s = verified_article_summaries[i]
             if isinstance(s, dict) and s.get("unrevised_summary"):
-                (intermediate_dir / f"{g_primary_name}_PMID{paper['pmid']}_unrevised_summary.txt").write_text(s["unrevised_summary"])
+                write_text_utf8(
+                    intermediate_dir / f"{g_primary_name}_PMID{paper['pmid']}_unrevised_summary.txt",
+                    s["unrevised_summary"])
                 if s.get("revision_list"):
                     pd.DataFrame(s["revision_list"]).to_csv(
                         intermediate_dir / f"{g_primary_name}_PMID{paper['pmid']}_revisions.csv", index=False)
@@ -350,7 +357,7 @@ async def async_discover(args, locks_dict, search_dispatch):
     # Write error genes to file
     if error_genes:
         error_genes_path = project_dir / "error_genes.txt"
-        with open(error_genes_path, "w") as file:
+        with open(error_genes_path, "w", encoding="utf-8") as file:
             file.write("\n".join(error_genes))
         print(f"Error genes written to: {error_genes_path}")
 

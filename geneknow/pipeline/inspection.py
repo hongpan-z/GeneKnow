@@ -15,7 +15,7 @@ from geneknow.processing.retrieval import get_evidence_passages, download_paper_
 from geneknow.utils.helpers import (
     validate_project_name, initialize_output_files, resolve_gene_source,
     get_target_paper, write_report_entry, write_usage_entry, early_cancel,
-    prepare_gene_context
+    prepare_gene_context, write_text_utf8
 )
 
 logger = logging.getLogger(__name__)
@@ -183,7 +183,9 @@ async def async_inspect(args, locks_dict):
         # save unrevised summary and revisions to intermediate folder
         intermediate_dir = project_dir / CONFIG.INTERMEDIATE_SUBDIR
         os.makedirs(intermediate_dir, exist_ok=True)
-        (intermediate_dir / f"{g_primary_name}_PMID{target_pmid}_unrevised_summary.txt").write_text(article_summary)
+        write_text_utf8(
+            intermediate_dir / f"{g_primary_name}_PMID{target_pmid}_unrevised_summary.txt",
+            article_summary)
         if revision_list:
             pd.DataFrame(revision_list).to_csv(
                 intermediate_dir / f"{g_primary_name}_PMID{target_pmid}_revisions.csv", index=False)
@@ -205,7 +207,7 @@ async def async_inspect(args, locks_dict):
     # Write error genes to file
     if error_genes:
         error_genes_path = project_dir / "error_genes.txt"
-        with open(error_genes_path, "w") as file:
+        with open(error_genes_path, "w", encoding="utf-8") as file:
             file.write("\n".join(error_genes))
         print(f"Error genes written to: {error_genes_path}")
 
