@@ -101,7 +101,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_discover.add_argument(
         "-o", "--outdir",
-        type=Path, help='Output directory. Defaults to the current directory.'
+        type=Path, default=Path("."),
+        help='Output directory. Defaults to the current directory.'
     )
     p_discover.add_argument(
         "-n", "--name",
@@ -193,7 +194,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_inspect.add_argument(
         "-o", "--outdir",
-        type=Path, help='Output directory. Defaults to the current directory.'
+        type=Path, default=Path("."),
+        help='Output directory. Defaults to the current directory.'
     )
     p_inspect.add_argument(
         "-n", "--name",

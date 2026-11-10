@@ -16,6 +16,16 @@ pip install .
 
 This installs the `geneknow` (and `GeneKnow`) CLI entry point.
 
+### Development / testing
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+The pytest suite lives in `test_scripts/`; manual integration scripts there are
+excluded from collection.
+
 ---
 
 
@@ -24,7 +34,7 @@ This installs the `geneknow` (and `GeneKnow`) CLI entry point.
 
 GeneKnow requires an **OpenAI API key** to function. This key is used for all LLM operations, including passage summarization, article summary verification, and final synopsis generation.
 
-An **Elsevier API key** is optional. It is only required if you want to sort search results by citation count (`--sort-cited`) or if you choose to use Scopus as your search engine (`--search-engine scopus`). For standard relevance-based searches via PubMed or Europe PMC, you do not need to provide this key.
+An **Elsevier API key** is optional. It is only required when using Scopus as the search engine (`--search-engine scopus`). Citation sorting with `--sort-cited` uses Europe PMC `citedByCount` for PubMed and Europe PMC, so no Elsevier key is needed for those engines.
 
 ### Setting environment variables
 
@@ -64,6 +74,11 @@ configured with environment variables or CLI flags (`--model` / `--base-url`).
 | `OPENAI_TIMEOUT` | `120` | Request timeout in seconds. |
 | `OPENAI_MAX_RETRIES` | `3` | SDK retry count for failed requests. |
 | `OPENAI_SEMAPHORE_LIMIT` | `100` | Maximum concurrent LLM requests. |
+
+`OPENAI_MODEL` must support the Responses API and Structured Outputs
+(`text.format` with JSON Schema), such as the `gpt-4o-mini`, `gpt-4.1`, or
+`gpt-5` families. OpenAI-compatible endpoints set via `OPENAI_BASE_URL` must
+support these features as well.
 
 Responses are sent with `store=false`, so they are not retained by the API for
 later retrieval. Prompt caching is unaffected by this setting. Structured JSON
@@ -130,7 +145,7 @@ geneknow inspect \
   -g FOXA1 \
   -c "prostate cancer" PCa \
   --pmid 40570057 \
-  -n brca1_PCa
+  -n foxa1_PCa
 ```
 
 **Key arguments**
@@ -164,9 +179,16 @@ Results are saved under `outdir/name/`:
 - `token_usage.csv` — LLM token usage per gene
 - `synopses/` — Gene-level synthesized synopses (discover mode)
 - `article_summaries/` — Per-paper summaries (discover mode)
+- `article_summaries/intermediate/` — Unrevised summaries and revision CSVs per reviewed paper (discover mode)
 - `evidence_passages/` — Retrieved evidence passages with BM25 scores
 - `html/` — Paper-level HTML reports (discover mode)
+- `intermediate/` — Unrevised summary and revision CSV for the target paper (inspect mode)
 - `error_genes.txt` — List of genes that encountered errors (if any)
+
+The `intermediate/` artifacts are an audit trail for the claim-verification
+step. `*_unrevised_summary.txt` is the summary before revisions, and
+`*_revisions.csv` lists the applied changes (`id`, `old`, `new`; an empty `new`
+means the claim was deleted).
 
 
 ## License statement
