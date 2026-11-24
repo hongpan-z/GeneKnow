@@ -126,6 +126,7 @@ geneknow discover \
 | `--search-limit` | Max papers to fetch from the search engine per gene. Default: `25`. |
 | `--sort-cited` | After fetching `search-limit` number of most relevant papers, `geneknow` reviews the most relevant `max-papers` by default. By setting this flag, `geneknow` will first sort results by citation count, thus the most cited papers among the `search-limit` number of most relevant papers are reviewed. |
 | `--auto-alias` | Enable automatic gene alias matching via NCBI Gene. |
+| `--max-aliases` | Max number of gene aliases accepted per gene, including the official NCBI symbol. Default: `2`. |
 | `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
 
 ---
@@ -164,6 +165,7 @@ geneknow inspect \
 | `--pmid` | PubMed ID of the target paper. |
 | `--pmcid` | PubMed Central ID of the target paper. |
 | `--auto-alias` | Enable automatic gene alias matching via NCBI Gene. |
+| `--max-aliases` | Max number of gene aliases accepted per gene, including the official NCBI symbol. Default: `2`. |
 | `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
 
 ---

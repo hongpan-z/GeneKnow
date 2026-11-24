@@ -165,6 +165,12 @@ def build_parser() -> argparse.ArgumentParser:
         help='Enable automatic gene alias matching via NCBI Gene.'
     )
     p_discover.add_argument(
+        "--max-aliases",
+        type=int,
+        default=CONFIG.DEFAULT_MAX_GENE_ALIASES,
+        help=f'Max number of gene aliases accepted (includes the official NCBI symbol). Default: {CONFIG.DEFAULT_MAX_GENE_ALIASES}.'
+    )
+    p_discover.add_argument(
         "-N", "--suffix-not-allowed",
         action="store_false",
         dest="suffix_allowed",
@@ -232,6 +238,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         dest="auto_alias",
         help='Enable automatic gene alias matching via NCBI Gene.'
+    )
+    p_inspect.add_argument(
+        "--max-aliases",
+        type=int,
+        default=CONFIG.DEFAULT_MAX_GENE_ALIASES,
+        help=f'Max number of gene aliases accepted (includes the official NCBI symbol). Default: {CONFIG.DEFAULT_MAX_GENE_ALIASES}.'
     )
     p_inspect.add_argument(
         "--pmid",

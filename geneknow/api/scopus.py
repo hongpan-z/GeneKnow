@@ -126,7 +126,9 @@ async def search_scopus(query, scopus_lock, europepmc_lock, max_results=50, **kw
             "pmid": entry["pmid"],
             "pmcid": pmcid,
             "title": entry["title"],
-            "num_citations": entry["num_citations"]
+            "num_citations": entry["num_citations"],
+            "europepmc_metadata": full_metadata
+            if isinstance(full_metadata, list) and full_metadata else None,
         })
 
     sort = kwargs.get("sort", "relevance")

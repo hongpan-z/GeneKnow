@@ -3,6 +3,11 @@ import asyncio
 import re
 
 
+# Retry delays (seconds) for transient Europe PMC metadata failures.
+# Two retries means at most three attempts total.
+EUROPEPMC_RETRY_DELAYS = (5, 10)
+
+
 # Comprehensive surname prefix list for APA formatting
 # These prefixes should be treated as part of the last name
 SURNAME_PREFIXES = {
@@ -194,7 +199,8 @@ async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=50, *
             "pmid": pmid,
             "pmcid": pmcid,
             "title": title,
-            "num_citations": num_citations
+            "num_citations": num_citations,
+            "europepmc_metadata": [doc],
         })
 
     sort = kwargs.get("sort", "relevance")
@@ -245,12 +251,28 @@ async def get_metadata_from_europepmc(europepmc_lock, pmid: str = None, pmcid: s
         print("At least one of PMID and PMCID must be provided.")
         return ""
 
-    async with europepmc_lock:
-        r = requests.get(url, timeout=(5, 10))
-        await asyncio.sleep(0.1)
-    if r.status_code == 200:
-        return r.json()['resultList']['result']
-    return ""
+    for attempt in range(len(EUROPEPMC_RETRY_DELAYS) + 1):
+        try:
+            async with europepmc_lock:
+                r = requests.get(url, timeout=(5, 10))
+                await asyncio.sleep(0.1)
+        except (requests.exceptions.Timeout,
+                requests.exceptions.ConnectionError):
+            if attempt == len(EUROPEPMC_RETRY_DELAYS):
+                raise
+            await asyncio.sleep(EUROPEPMC_RETRY_DELAYS[attempt])
+            continue
+
+        if r.status_code == 200:
+            return r.json()['resultList']['result']
+
+        if r.status_code == 429 or 500 <= r.status_code < 600:
+            if attempt == len(EUROPEPMC_RETRY_DELAYS):
+                return ""
+            await asyncio.sleep(EUROPEPMC_RETRY_DELAYS[attempt])
+            continue
+
+        return ""
 
 
 def format_apa_from_europepmc(json_data):
@@ -298,15 +320,22 @@ def format_apa_from_europepmc(json_data):
     issue = result.get("issue", "")
     pages = result.get("pageInfo", "")
     doi = result.get("doi", "")
+    pmid = result.get("pmid", "")
 
     # Format issue number if available
     issue_str = f"({issue})" if issue else ""
 
-    # Build APA citation with period after title and conditional DOI
-    # Volume and issue are italicized together (Option B)
+    # Prefer the DOI, but fall back to a PubMed link when no DOI exists.
+    locator = ""
     if doi:
-        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, <i>{volume}{issue_str}</i>, {pages}. https://doi.org/{doi}"
-    else:
-        apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, <i>{volume}{issue_str}</i>, {pages}."
+        locator = f"https://doi.org/{doi}"
+    elif pmid:
+        locator = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+
+    # Build APA citation with period after title and a conditional locator.
+    # Volume and issue are italicized together (Option B)
+    apa_ref = f"{authors_str} ({year}). {title}. <i>{journal}</i>, <i>{volume}{issue_str}</i>, {pages}."
+    if locator:
+        apa_ref += f" {locator}"
 
     return apa_ref

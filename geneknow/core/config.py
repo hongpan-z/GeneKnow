@@ -22,6 +22,10 @@ class GeneKnowConfig:
     DEFAULT_MAX_PASSAGES: int = 3
     MAX_SEARCH_RESULTS: int = 25
 
+    # Gene alias lookup
+    DEFAULT_MAX_GENE_ALIASES: int = 2
+    ALIAS_MIN_PURE_ALPHA_LEN: int = 3
+
     # Output markers
     NO_FUNCTION_MARKER: str = "no function revealed"
 

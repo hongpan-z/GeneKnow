@@ -2,6 +2,8 @@ import requests
 from typing import Iterable, Optional, Dict, Any, List
 import asyncio
 
+from geneknow.core.config import CONFIG
+
 BASE = "https://api.ncbi.nlm.nih.gov/datasets/v2"
 
 
@@ -111,7 +113,10 @@ def flatten_basic_fields(report_json: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 # species: you can also use NCBI taxid like "9606"
-async def get_gene_aliases(ncbi_lock, query_gene: str, species: str = "human") -> List[str]:
+async def get_gene_aliases(ncbi_lock, query_gene: str, species: str = "human",
+                           max_aliases: int = CONFIG.DEFAULT_MAX_GENE_ALIASES,
+                           min_pure_alpha_len: int = CONFIG.ALIAS_MIN_PURE_ALPHA_LEN,
+                           return_dropped: bool = False) -> List[str] | tuple[List[str], List[str]]:
     # test example: IL21
     data = await get_gene_metadata_by_symbol(
         ncbi_lock, [query_gene], taxon=species, api_key=None)
@@ -122,16 +127,39 @@ async def get_gene_aliases(ncbi_lock, query_gene: str, species: str = "human") -
     if len(rows) > 1:
         rows = [x for x in rows if x.get("symbol") == query_gene]
 
-    if len(rows) == 1:
-        all_aliases = [rows[0].get("symbol")] + \
-            rows[0].get("synonyms").split(";")
-        if query_gene in all_aliases:
-            all_aliases.remove(query_gene)
-    elif len(rows) == 0:
-        all_aliases = []
-    # if len(all_alis) == 0, 1) no exact matched gene 2) no alias
+    if len(rows) != 1 or max_aliases <= 0:
+        # 1) no exact matched gene, 2) no alias requested
+        return ([], []) if return_dropped else []
 
-    return (all_aliases)
+    official_symbol = rows[0].get("symbol")
+    synonyms = rows[0].get("synonyms").split(";")
+
+    # Keep the official NCBI symbol first; it is exempt from filtering. If it
+    # equals the query, it is already passed downstream as the primary gene
+    # name, so it is skipped to avoid duplication.
+    aliases = []
+    dropped = []
+    seen = set()
+    if official_symbol and official_symbol != query_gene:
+        aliases.append(official_symbol)
+        seen.add(official_symbol.casefold())
+
+    for name in synonyms:
+        name = name.strip()
+        key = name.casefold()
+        if not name or key == query_gene.casefold() or key in seen:
+            continue
+        # Short pure-alphabetic aliases (e.g. AN, AT, CO, GS) match ordinary
+        # words during retrieval and are too ambiguous to be useful.
+        if name.isalpha() and len(name) < min_pure_alpha_len:
+            dropped.append(name)
+            continue
+        aliases.append(name)
+        seen.add(key)
+        if len(aliases) >= max_aliases:
+            break
+
+    return (aliases, dropped) if return_dropped else aliases
 
 
 if __name__ == "__main__":

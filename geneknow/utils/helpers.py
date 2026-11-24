@@ -231,7 +231,7 @@ async def early_cancel(outdir: Path, gene: str, message: str, report_dict: dict,
 
 async def prepare_gene_context(g_primary_name: str, species: str, auto_alias: bool,
                                ct_all_names: list, ncbi_lock: asyncio.Lock,
-                               client) -> dict:
+                               client, max_aliases: int = 2) -> dict:
     """Fetch gene aliases and generate prompt parameters.
 
     Args:
@@ -248,7 +248,8 @@ async def prepare_gene_context(g_primary_name: str, species: str, auto_alias: bo
     # Find gene aliases
     g_secondary_names = []
     if auto_alias:
-        g_secondary_names = await get_gene_aliases(ncbi_lock, g_primary_name, species)
+        g_secondary_names = await get_gene_aliases(
+            ncbi_lock, g_primary_name, species, max_aliases)
         if g_secondary_names == ['']:
             g_secondary_names = []
 

@@ -11,7 +11,7 @@ from geneknow.core.config import CONFIG
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.llm.prompts import (summarize_passage, summarize_article, verify_article_summary,
                                   generate_synopsis, generate_brief_from_summary, generate_synopsis_from_briefs)
-from geneknow.api.europepmc import get_metadata_from_europepmc, format_apa_from_europepmc
+from geneknow.api.europepmc import format_apa_from_europepmc
 from geneknow.processing.retrieval import retrieve_passages_from_papers
 from geneknow.processing.html import generate_html_report, generate_paper_html_report
 from geneknow.processing.text import generate_query, format_synopsis
@@ -22,6 +22,23 @@ from geneknow.utils.helpers import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _format_paper_citation(paper: dict) -> str:
+    """Assemble a reference from metadata retained during search."""
+    metadata = paper.get("europepmc_metadata")
+    if metadata:
+        try:
+            return format_apa_from_europepmc(metadata)
+        except Exception as exc:
+            logger.warning(
+                f"Failed to format reference for PMID {paper.get('pmid')} "
+                f"(PMCID {paper.get('pmcid')}): {exc}")
+    else:
+        logger.warning(
+            f"No Europe PMC metadata retained for PMID {paper.get('pmid')} "
+            f"(PMCID {paper.get('pmcid')}).")
+    return f"PMID: {paper['pmid']}"
 
 
 async def async_discover(args, locks_dict, search_dispatch):
@@ -97,7 +114,7 @@ async def async_discover(args, locks_dict, search_dispatch):
         # Prepare gene context (aliases and prompt parameters)
         gene_context = await prepare_gene_context(
             g_primary_name, args.species, args.auto_alias,
-            ct_all_names, ncbi_lock, client
+            ct_all_names, ncbi_lock, client, args.max_aliases
         )
         g_secondary_names = gene_context["secondary_names"]
         prompt_paramters = gene_context["prompt_parameters"]
@@ -191,14 +208,9 @@ async def async_discover(args, locks_dict, search_dispatch):
             async with error_genes_lock:
                 error_genes.append(g_primary_name)
 
-        # construct citations
+        # construct citations from metadata retained during search
         for paper in papers_to_review:
-            try:
-                full_meta = await get_metadata_from_europepmc(
-                    europepmc_lock=europepmc_lock, pmcid=paper["pmcid"])
-                paper["citation"] = format_apa_from_europepmc(full_meta)
-            except Exception:
-                paper["citation"] = f"PMID: {paper['pmid']}"
+            paper["citation"] = _format_paper_citation(paper)
 
         # Compose synopsis
         # skip if all the article summaries are blank

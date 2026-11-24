@@ -99,6 +99,8 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kw
             "pmcid": pmcid,
             "title": title,
             "num_citations": num_citations,
+            "europepmc_metadata": full_metadata
+            if isinstance(full_metadata, list) and full_metadata else None,
         })
 
     sort = kwargs.get("sort", "relevance")

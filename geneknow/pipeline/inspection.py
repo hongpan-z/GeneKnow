@@ -106,7 +106,7 @@ async def async_inspect(args, locks_dict):
         # Prepare gene context (aliases and prompt parameters)
         gene_context = await prepare_gene_context(
             g_primary_name, args.species, args.auto_alias,
-            ct_all_names, ncbi_lock, client
+            ct_all_names, ncbi_lock, client, args.max_aliases
         )
         g_secondary_names = gene_context["secondary_names"]
         prompt_paramters = gene_context["prompt_parameters"]
