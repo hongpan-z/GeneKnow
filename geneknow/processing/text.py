@@ -3,6 +3,10 @@ from bs4 import BeautifulSoup
 import lxml
 import csv
 
+from geneknow.core.logging import get_logger
+
+logger = get_logger(__name__)
+
 
 def read_in_gene_list(file_path):
     g_list = []
@@ -14,9 +18,9 @@ def read_in_gene_list(file_path):
                 if stripped:
                     g_list.append(stripped)
     except FileNotFoundError:
-        print(f"Error: The file {file_path} was not found.")
+        logger.error("input: gene file not found: %s", file_path)
 
-    g_list = list(set(g_list))
+    g_list = list(dict.fromkeys(g_list))
 
     return (g_list)
 

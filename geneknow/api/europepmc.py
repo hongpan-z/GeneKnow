@@ -2,6 +2,13 @@ import requests
 import asyncio
 import re
 
+from geneknow.core.http import (
+    FULLTEXT_RETRY_DELAYS, SEARCH_RETRY_DELAYS, get_with_retries,
+)
+from geneknow.core.logging import get_logger
+
+logger = get_logger(__name__)
+
 
 # Retry delays (seconds) for transient Europe PMC metadata failures.
 # Two retries means at most three attempts total.
@@ -171,14 +178,19 @@ async def search_europepmc(query, pubmed_lock, europepmc_lock, max_results=50, *
     }
 
     try:
-        async with europepmc_lock:
-            resp = requests.get(base_url, params=params, timeout=(5, 10))
-            await asyncio.sleep(0.1)
+        resp = await get_with_retries(
+            base_url,
+            lock=europepmc_lock,
+            delays=SEARCH_RETRY_DELAYS,
+            label="Europe PMC search",
+            params=params,
+            timeout=(5, 10),
+        )
+        await asyncio.sleep(0.1)
         resp.raise_for_status()
         data = resp.json()
-    except Exception as e:
-        print("Europe PMC search error:")
-        print(e)
+    except Exception:
+        logger.exception("search: Europe PMC request failed")
         raise
 
     results = data.get("resultList", {}).get("result", [])
@@ -227,9 +239,14 @@ async def download_europepmc_xml(pmcid, europepmc_lock):
     url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/{pmcid}/fullTextXML"
 
     try:
-        async with europepmc_lock:
-            response = requests.get(url, timeout=(5, 10))
-            await asyncio.sleep(0.1)
+        response = await get_with_retries(
+            url,
+            lock=europepmc_lock,
+            delays=FULLTEXT_RETRY_DELAYS,
+            label=f"Europe PMC full text {pmcid}",
+            timeout=(5, 10),
+        )
+        await asyncio.sleep(0.1)
     except requests.exceptions.RequestException as e:
         return {"xml_text": f"Request full text failed for {pmcid}:{e}", "note": f"Request full text failed for {pmcid}:{e}\n"}
 
@@ -248,7 +265,7 @@ async def get_metadata_from_europepmc(europepmc_lock, pmid: str = None, pmcid: s
     elif pmcid is not None:
         url = f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=PMCID:{pmcid}&format=json"
     else:
-        print("At least one of PMID and PMCID must be provided.")
+        logger.error("metadata: at least one of PMID and PMCID is required")
         return ""
 
     for attempt in range(len(EUROPEPMC_RETRY_DELAYS) + 1):

@@ -176,8 +176,10 @@ geneknow inspect \
 
 Results are saved under `outdir/name/`:
 
-- `GeneKnow_report.csv` — Summary report per gene
+- `GeneKnow_report.csv` — Summary report per gene; `QueryID` is the 1-based
+  position of the gene in the input list
 - `GeneKnow_report.html` — HTML report (discover mode)
+- `geneknow.log` — Detailed run log (`DEBUG` and above, including tracebacks)
 - `token_usage.csv` — LLM token usage per gene
 - `synopses/` — Gene-level synthesized synopses (discover mode)
 - `article_summaries/` — Per-paper summaries (discover mode)
@@ -191,6 +193,16 @@ The `intermediate/` artifacts are an audit trail for the claim-verification
 step. `*_unrevised_summary.txt` is the summary before revisions, and
 `*_revisions.csv` lists the applied changes (`id`, `old`, `new`; an empty `new`
 means the claim was deleted).
+
+### Logs
+
+Console messages are concise and prefixed with a query id such as `[q1]`.
+The id matches the 1-based position of the gene in the input list and the
+`QueryID` column in `GeneKnow_report.csv`. Run-level messages use `[q0]`.
+
+The console shows `INFO` and above without tracebacks. `geneknow.log` keeps
+`DEBUG` and above, includes the gene name on every query line, and records full
+tracebacks for failures.
 
 
 ## License statement

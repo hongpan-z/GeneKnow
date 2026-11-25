@@ -192,11 +192,13 @@ async def early_cancel(outdir: Path, gene: str, message: str, report_dict: dict,
                        tracker, report_lock: asyncio.Lock, usage_lock: asyncio.Lock,
                        mode: str = "discover",
                        error_genes: list = None,
-                       error_genes_lock: asyncio.Lock = None) -> dict:
+                       error_genes_lock: asyncio.Lock = None,
+                       is_error: bool = False) -> dict:
     """Handle early termination with both report and usage output.
 
     Catches all exceptions internally and logs them. Never propagates exceptions.
-    If message starts with "An error", adds gene to error_genes list.
+    Adds gene to error_genes list when is_error is true or the message starts
+    with "An error" (legacy callers).
 
     Args:
         outdir: Output directory path
@@ -215,11 +217,15 @@ async def early_cancel(outdir: Path, gene: str, message: str, report_dict: dict,
     """
     try:
         report_dict["Note"] = message
+        if is_error or message.startswith("An error"):
+            logger.error(message)
+        else:
+            logger.info(message)
         await write_report_entry(outdir, report_dict, report_lock, mode)
         await write_usage_entry(outdir, tracker, gene, usage_lock)
 
         # Track genes with error messages
-        if message.startswith("An error") and error_genes is not None and error_genes_lock is not None:
+        if (is_error or message.startswith("An error")) and error_genes is not None and error_genes_lock is not None:
             async with error_genes_lock:
                 error_genes.append(gene)
     except Exception as e:

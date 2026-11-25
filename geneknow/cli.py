@@ -6,6 +6,7 @@ import asyncio
 from pathlib import Path
 
 from geneknow.core.config import CONFIG
+from geneknow.core.logging import configure_logging
 from geneknow.api.pubmed import search_pubmed
 from geneknow.api.europepmc import search_europepmc
 from geneknow.api.scopus import search_scopus
@@ -271,6 +272,7 @@ def main():
     """Main entry point."""
     parser = build_parser()
     args = parser.parse_args()
+    configure_logging()
     args.func(args)
 
 

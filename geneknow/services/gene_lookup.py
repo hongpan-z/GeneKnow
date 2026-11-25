@@ -3,6 +3,9 @@ from typing import Iterable, Optional, Dict, Any, List
 import asyncio
 
 from geneknow.core.config import CONFIG
+from geneknow.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 BASE = "https://api.ncbi.nlm.nih.gov/datasets/v2"
 
@@ -35,9 +38,16 @@ async def get_gene_metadata_by_symbol(
             r = requests.get(url, headers=headers,
                              params=params, timeout=timeout)
             await asyncio.sleep(0.1)
-        except Exception as e:
-            print(
-                f"error occurred when search {symbol_str} aliases from NCBI Gene, skip alias expansion: {e}")
+        except requests.exceptions.RequestException as exc:
+            logger.warning(
+                "alias: NCBI lookup failed for %s: %s; skipping alias expansion",
+                symbol_str, exc)
+            await asyncio.sleep(0.1)
+            return (None)
+        except Exception:
+            logger.exception(
+                "alias: NCBI lookup failed for %s; skipping alias expansion",
+                symbol_str)
             await asyncio.sleep(0.1)
             return (None)
     # Helpful error raise with API message

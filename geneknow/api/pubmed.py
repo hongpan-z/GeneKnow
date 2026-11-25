@@ -1,6 +1,10 @@
 import requests
 from geneknow.api.europepmc import get_metadata_from_europepmc
+from geneknow.core.http import SEARCH_RETRY_DELAYS, get_with_retries
+from geneknow.core.logging import get_logger
 import asyncio
+
+logger = get_logger(__name__)
 
 
 async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kwargs):
@@ -27,14 +31,19 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kw
         "sort": "relevance"
     }
     try:
-        async with pubmed_lock:
-            resp = requests.get(url, params=params, timeout=(10, 15))
-            await asyncio.sleep(0.5)
+        resp = await get_with_retries(
+            url,
+            lock=pubmed_lock,
+            delays=SEARCH_RETRY_DELAYS,
+            label="PubMed search",
+            params=params,
+            timeout=(10, 15),
+        )
+        await asyncio.sleep(0.5)
         resp.raise_for_status()
         data = resp.json()
-    except Exception as e:
-        print("PubMed search error:")
-        print(e)
+    except Exception:
+        logger.exception("search: PubMed request failed")
         raise
 
     ids = data["esearchresult"]["idlist"]
@@ -81,9 +90,13 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kw
     for pmid in ids:
         try:
             full_metadata = await get_metadata_from_europepmc(europepmc_lock=europepmc_lock, pmid=pmid)
-        except Exception as e:
-            print(f"Fetch metadata for PMID {pmid} error:")
-            print(e)
+        except requests.exceptions.RequestException as exc:
+            logger.warning(
+                "search: metadata failed for PMID %s: %s", pmid, exc)
+            full_metadata = ""
+        except Exception:
+            logger.exception(
+                "search: metadata lookup failed for PMID %s", pmid)
             full_metadata = ""
 
         pmcid = ""

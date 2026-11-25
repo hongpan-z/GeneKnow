@@ -5,18 +5,25 @@ This module implements a two-step retrieval system using BM25 scoring
 to identify relevant passages containing both gene and context mentions.
 """
 
+import io
 import re
+from contextlib import redirect_stdout
 from typing import List, Tuple, Optional
 
-import bm25s
-from bm25s.tokenization import Tokenizer
+# bm25s prints a Windows compatibility notice at import time.
+with redirect_stdout(io.StringIO()):
+    import bm25s
+    from bm25s.tokenization import Tokenizer
 import Stemmer
 import numpy as np
 import pandas as pd
 
+from geneknow.core.logging import get_logger
 from geneknow.processing.text import extract_paragraphs_from_xml
 from geneknow.api.pmc import download_pmc_xml
 from geneknow.api.europepmc import download_europepmc_xml
+
+logger = get_logger(__name__)
 
 
 # Constants for token replacement
@@ -231,12 +238,13 @@ def get_joint_scores(
     )
 
     # Tokenize corpus
-    corpus_tokens = custom_tokenizer.tokenize(corpus, return_as="tuple")
+    corpus_tokens = custom_tokenizer.tokenize(
+        corpus, return_as="tuple", show_progress=False)
     custom_tokenizer.reset_vocab()
 
     # Build BM25 index
     retriever = bm25s.BM25()
-    retriever.index(corpus_tokens)
+    retriever.index(corpus_tokens, show_progress=False)
 
     # Get BM25 scores for gene and context tokens
     gene_bm25 = retriever.get_scores([GENE_TOKEN])
@@ -354,15 +362,26 @@ async def download_paper_xml(pmcid: str, pmc_lock, europepmc_lock) -> dict:
             - "xml_text": The XML content or error message.
             - "note": Empty string on success, error message on failure.
     """
-    full_text_return = await download_europepmc_xml(pmcid, europepmc_lock)
-    if full_text_return["note"] != "":
-        print(full_text_return["note"])
-        # Europe PMC failed, try PMC
-        full_text_return = await download_pmc_xml(pmcid, pmc_lock)
-        if full_text_return["note"] != "":
-            print(full_text_return["note"])
+    europepmc_result = await download_europepmc_xml(pmcid, europepmc_lock)
+    if europepmc_result["note"] == "":
+        return europepmc_result
 
-    return full_text_return
+    logger.debug(
+        "retrieve: Europe PMC full text unavailable for %s: %s",
+        pmcid, europepmc_result["note"].strip())
+
+    pmc_result = await download_pmc_xml(pmcid, pmc_lock)
+    if pmc_result["note"] == "":
+        logger.debug("retrieve: PMC full text fallback succeeded for %s", pmcid)
+        return pmc_result
+
+    logger.debug(
+        "retrieve: PMC full text failure for %s: %s",
+        pmcid, pmc_result["note"].strip())
+    logger.warning(
+        "retrieve: full text unavailable for %s (Europe PMC + PMC failed)",
+        pmcid)
+    return pmc_result
 
 
 async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_passages: int, g_names: list, ct_names: list, pmc_lock, europepmc_lock, celltype_suffix_allowed=True):
@@ -376,8 +395,8 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
 
     for paper in paper_list:
         if n_paper_reviewed >= max_papers:
-            print(
-                f"Already retrieved {max_papers} full text papers")
+            logger.debug(
+                "retrieve: already retrieved %d full text papers", max_papers)
             break
 
         full_text_return = await download_paper_xml(paper['pmcid'], pmc_lock, europepmc_lock)
@@ -402,11 +421,12 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
             paper["id"] = n_paper_reviewed
             papers_to_review.append(paper)
             passage_df_list.append(passage_df)
-            print(
-                f"Retrieved evidence from paper {n_paper_reviewed} for {g_names[0]}: PMID {paper['pmid']}")
+            logger.info(
+                "retrieve: paper %d PMID %s ready",
+                n_paper_reviewed, paper["pmid"])
         else:
-            print(
-                f"No relevant evidence can be retrieved from paper {paper['pmid']} for {g_names[0]}")
+            logger.warning(
+                "retrieve: no relevant evidence in PMID %s", paper["pmid"])
 
     return ({"papers_to_review": papers_to_review, "passage_df_list": passage_df_list})
 

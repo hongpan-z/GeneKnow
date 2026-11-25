@@ -3,6 +3,10 @@ import asyncio
 import requests
 
 from geneknow.api.europepmc import get_metadata_from_europepmc
+from geneknow.core.http import SEARCH_RETRY_DELAYS, get_with_retries
+from geneknow.core.logging import get_logger
+
+logger = get_logger(__name__)
 
 
 async def get_citation_count(pmid, scopus_lock):
@@ -36,9 +40,12 @@ async def get_citation_count(pmid, scopus_lock):
         entries = data.get("search-results", {}).get("entry", [])
         if entries:
             return entries[0].get("citedby-count", "")
-    except Exception as e:
-        print(f"Fetch citation count for PMID {pmid} error:")
-        print(e)
+    except requests.exceptions.RequestException as exc:
+        logger.warning(
+            "search: citation count failed for PMID %s: %s", pmid, exc)
+    except Exception:
+        logger.exception(
+            "search: citation count lookup failed for PMID %s", pmid)
 
     return ""
 
@@ -75,10 +82,16 @@ async def search_scopus(query, scopus_lock, europepmc_lock, max_results=50, **kw
                 "field": "pubmed-id,dc:title,citedby-count"
             }
 
-            async with scopus_lock:
-                resp = requests.get(url, headers=headers,
-                                    params=params, timeout=(10, 15))
-                await asyncio.sleep(0.2)
+            resp = await get_with_retries(
+                url,
+                lock=scopus_lock,
+                delays=SEARCH_RETRY_DELAYS,
+                label=f"Scopus search start={start}",
+                headers=headers,
+                params=params,
+                timeout=(10, 15),
+            )
+            await asyncio.sleep(0.2)
 
             resp.raise_for_status()
             data = resp.json()
@@ -101,9 +114,8 @@ async def search_scopus(query, scopus_lock, europepmc_lock, max_results=50, **kw
                 break
 
             start += len(entries)
-    except Exception as e:
-        print("Scopus search error:")
-        print(e)
+    except Exception:
+        logger.exception("search: Scopus request failed")
         raise
 
     # Resolve PMCID for each PMID via Europe PMC
@@ -113,9 +125,14 @@ async def search_scopus(query, scopus_lock, europepmc_lock, max_results=50, **kw
             full_metadata = await get_metadata_from_europepmc(
                 europepmc_lock=europepmc_lock, pmid=entry["pmid"]
             )
-        except Exception as e:
-            print(f"Fetch PMCID for PMID {entry['pmid']} error:")
-            print(e)
+        except requests.exceptions.RequestException as exc:
+            logger.warning(
+                "search: PMCID lookup failed for PMID %s: %s",
+                entry["pmid"], exc)
+            full_metadata = ""
+        except Exception:
+            logger.exception(
+                "search: PMCID lookup failed for PMID %s", entry["pmid"])
             full_metadata = ""
 
         pmcid = ""

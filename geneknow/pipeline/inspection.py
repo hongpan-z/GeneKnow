@@ -1,13 +1,15 @@
 """Inspection mode pipeline for geneknow."""
 
 import asyncio
-import logging
 from pathlib import Path
 import os
 import pandas as pd
 from openai import AsyncOpenAI
 
 from geneknow.core.config import CONFIG
+from geneknow.core.logging import (
+    configure_logging, get_logger, log_exception, register_query, set_query_id
+)
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.llm.prompts import summarize_passage, summarize_article, verify_article_summary
 from geneknow.api.europepmc import format_apa_from_europepmc
@@ -18,7 +20,7 @@ from geneknow.utils.helpers import (
     prepare_gene_context, write_text_utf8
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 async def async_inspect(args, locks_dict):
@@ -38,8 +40,6 @@ async def async_inspect(args, locks_dict):
     tracker_lock = locks_dict['tracker_lock']
     error_genes_lock = locks_dict['error_genes_lock']
 
-    print("inspect mode:", args)
-
     # Validate project name
     if not validate_project_name(args.name):
         logger.error(
@@ -48,6 +48,7 @@ async def async_inspect(args, locks_dict):
 
     # Create project subdirectory
     project_dir = args.outdir / args.name
+    configure_logging(project_dir / CONFIG.LOG_FILENAME)
 
     ct_all_names = args.context
 
@@ -59,6 +60,11 @@ async def async_inspect(args, locks_dict):
 
     # read in gene list
     g_list = resolve_gene_source(args)
+
+    logger.info(
+        "inspect project=%s genes=%d model=%s",
+        args.name, len(g_list), model_used)
+    logger.info("log file: %s", project_dir / CONFIG.LOG_FILENAME)
 
     # Load API key from environment variable
     api_key = os.getenv("OPENAI_API_KEY")
@@ -83,11 +89,12 @@ async def async_inspect(args, locks_dict):
     paper_metadata = await get_target_paper(args, europepmc_lock)
     target_pmid = paper_metadata[0]["pmid"]
     target_pmcid = paper_metadata[0]["pmcid"]
+    logger.info(
+        "target: PMID %s PMCID %s", target_pmid, target_pmcid)
 
     # read full text
     full_text_return = await download_paper_xml(target_pmcid, pmc_lock, europepmc_lock)
     if full_text_return["note"] != "":
-        print(full_text_return["note"])
         return 1
 
     xml_text = full_text_return["xml_text"]
@@ -96,10 +103,15 @@ async def async_inspect(args, locks_dict):
     try:
         citation = format_apa_from_europepmc(paper_metadata)
     except Exception:
+        logger.exception("target: citation formatting failed")
         citation = f"PMID: {target_pmid}"
 
-    async def per_gene_inspect(g_primary_name, args, client, semaphore, error_genes):
-        report_dict = {"Gene": g_primary_name, "Summary": "",
+    async def per_gene_inspect(qid, g_primary_name, args, client, semaphore, error_genes):
+        set_query_id(qid)
+        register_query(qid, g_primary_name)
+        logger.info("%s", g_primary_name)
+
+        report_dict = {"QueryID": qid, "Gene": g_primary_name, "Summary": "",
                        "PMID": target_pmid, "Reference": citation, "Note": ""}
         tracker = GPTUsageTracker()
 
@@ -125,9 +137,16 @@ async def async_inspect(args, locks_dict):
                                error_genes, error_genes_lock)
             return None
 
-        print(
-            f"[PMID {target_pmid}] Generating passage summaries for {g_primary_name}...")
+        logger.info("passage-summary: PMID %s start", target_pmid)
         passage_summaries = await asyncio.gather(*(summarize_passage(psg, tracker, prompt_paramters, tracker_lock, semaphore, model=model_used) for psg in passage_df["text"]), return_exceptions=True)
+        for i, item in enumerate(passage_summaries):
+            if isinstance(item, Exception):
+                log_exception(
+                    logger,
+                    f"passage-summary: PMID {target_pmid} passage {i + 1} failed",
+                    item,
+                )
+                passage_summaries[i] = CONFIG.NO_FUNCTION_MARKER
         passage_df["summary"] = passage_summaries
 
         passage_df.to_csv(project_dir / CONFIG.EVIDENCE_PASSAGES_SUBDIR /
@@ -142,16 +161,17 @@ async def async_inspect(args, locks_dict):
                                error_genes, error_genes_lock)
             return None
 
-        print(
-            f"[PMID {target_pmid}] Generating the article summary for {g_primary_name}...")
+        logger.info("article-summary: PMID %s start", target_pmid)
         try:
             article_summary = await summarize_article(
                 passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, tracker_lock, semaphore, model=model_used)
         except Exception:
+            logger.exception(
+                "article-summary: PMID %s failed", target_pmid)
             await early_cancel(project_dir, g_primary_name,
                                "An error occurred while generating the summary.",
                                report_dict, tracker, out_report_lock, out_usage_lock, "inspect",
-                               error_genes, error_genes_lock)
+                               error_genes, error_genes_lock, is_error=True)
             return None
 
         if article_summary == "" or article_summary == CONFIG.NO_FUNCTION_MARKER:
@@ -161,17 +181,21 @@ async def async_inspect(args, locks_dict):
                                error_genes, error_genes_lock)
             return None
 
-        print(
-            f"[PMID {target_pmid}] Verifying the article summary for {g_primary_name}...")
+        logger.info("verify: PMID %s start", target_pmid)
         try:
             veri_summary, final_claims, revision_list = await verify_article_summary(
                 article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, tracker_lock, semaphore, model=model_used)
         except Exception:
+            logger.exception("verify: PMID %s failed", target_pmid)
             await early_cancel(project_dir, g_primary_name,
                                "An error occurred while verifying the summary.",
                                report_dict, tracker, out_report_lock, out_usage_lock, "inspect",
-                               error_genes, error_genes_lock)
+                               error_genes, error_genes_lock, is_error=True)
             return None
+
+        if veri_summary == "Verification Failed":
+            logger.error(
+                "verify: PMID %s returned no verified claims", target_pmid)
 
         if veri_summary == "" or veri_summary == CONFIG.NO_FUNCTION_MARKER:
             await early_cancel(project_dir, g_primary_name,
@@ -202,13 +226,21 @@ async def async_inspect(args, locks_dict):
 
         return None
 
-    await asyncio.gather(*(per_gene_inspect(g, args, client_async, openai_semaphore, error_genes) for g in g_list), return_exceptions=True)
+    results = await asyncio.gather(*(per_gene_inspect(qid, g, args, client_async, openai_semaphore, error_genes) for qid, g in enumerate(g_list, start=1)), return_exceptions=True)
+    for (qid, gene), result in zip(enumerate(g_list, start=1), results):
+        if isinstance(result, Exception):
+            set_query_id(qid)
+            log_exception(
+                logger, f"gene processing failed: {gene}", result)
+    set_query_id(0)
 
     # Write error genes to file
     if error_genes:
         error_genes_path = project_dir / "error_genes.txt"
         with open(error_genes_path, "w", encoding="utf-8") as file:
             file.write("\n".join(error_genes))
-        print(f"Error genes written to: {error_genes_path}")
+        logger.info("errors: genes written to %s", error_genes_path)
 
+    logger.info(
+        "done: queries=%d errors=%d", len(g_list), len(error_genes))
     return 0

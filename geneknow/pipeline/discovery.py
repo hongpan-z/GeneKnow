@@ -1,13 +1,15 @@
 """Discovery mode pipeline for geneknow."""
 
 import asyncio
-import logging
 from pathlib import Path
 import pandas as pd
 from openai import AsyncOpenAI
 import os
 
 from geneknow.core.config import CONFIG
+from geneknow.core.logging import (
+    configure_logging, get_logger, log_exception, register_query, set_query_id
+)
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.llm.prompts import (summarize_passage, summarize_article, verify_article_summary,
                                   generate_synopsis, generate_brief_from_summary, generate_synopsis_from_briefs)
@@ -21,7 +23,7 @@ from geneknow.utils.helpers import (
     write_text_utf8
 )
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 def _format_paper_citation(paper: dict) -> str:
@@ -61,8 +63,6 @@ async def async_discover(args, locks_dict, search_dispatch):
     tracker_lock = locks_dict['tracker_lock']
     error_genes_lock = locks_dict['error_genes_lock']
 
-    print("discover mode:", args)
-
     # Validate project name
     if not validate_project_name(args.name):
         logger.error(
@@ -71,6 +71,7 @@ async def async_discover(args, locks_dict, search_dispatch):
 
     # Create project subdirectory
     project_dir = args.outdir / args.name
+    configure_logging(project_dir / CONFIG.LOG_FILENAME)
 
     search_fun = search_dispatch[args.search_engine]
 
@@ -79,6 +80,11 @@ async def async_discover(args, locks_dict, search_dispatch):
 
     # optional parameters
     model_used = getattr(args, "model", None) or CONFIG.DEFAULT_MODEL
+
+    logger.info(
+        "discover project=%s genes=%d engine=%s model=%s",
+        args.name, len(g_list), args.search_engine, model_used)
+    logger.info("log file: %s", project_dir / CONFIG.LOG_FILENAME)
 
     # Initialize output files and directories
     await initialize_output_files(project_dir, "discover")
@@ -102,13 +108,17 @@ async def async_discover(args, locks_dict, search_dispatch):
     # at most N LLM calls will be executed at the same time
     openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
 
-    async def per_gene_discover(g_primary_name, args, client, semaphore, error_genes, citations_map):
+    async def per_gene_discover(qid, g_primary_name, args, client, semaphore, error_genes, citations_map):
+        set_query_id(qid)
+        register_query(qid, g_primary_name)
+        logger.info("%s", g_primary_name)
+
         ct_all_names = args.context
 
         # initiate variables
         tracker = GPTUsageTracker()  # initiate token usage tracker
         # Use standardized CSV headers (Summary instead of Synopsis, PMID field added)
-        report_dict = {"Gene": g_primary_name, "Summary": "",
+        report_dict = {"QueryID": qid, "Gene": g_primary_name, "Summary": "",
                        "PMID": "", "References": "", "Note": ""}
 
         # Prepare gene context (aliases and prompt parameters)
@@ -122,17 +132,19 @@ async def async_discover(args, locks_dict, search_dispatch):
         # generate query string
         query_string = generate_query(g_primary_name, g_secondary_names,
                                       ct_all_names)
-        print(f"Search query: {query_string}")
+        register_query(qid, g_primary_name, query_string)
+        logger.info("query: %s", query_string)
 
         # first-step retrieval: retrieve relevant papers
         try:
             pubmed_res = await search_fun(
                 query=query_string, pubmed_lock=pubmed_lock, europepmc_lock=europepmc_lock, scopus_lock=scopus_lock, max_results=args.search_limit, sort="cited" if args.sort_cited else "relevance")
-        except Exception as e:
+        except Exception:
+            logger.exception("search: failed")
             return await early_cancel(project_dir, g_primary_name,
                                       "An error occurred while searching for papers.",
                                       report_dict, tracker, out_report_lock, out_usage_lock, "discover",
-                                      error_genes, error_genes_lock)
+                                      error_genes, error_genes_lock, is_error=True)
 
         # Only keep papers with PMCID
         pubmed_res = [
@@ -156,9 +168,16 @@ async def async_discover(args, locks_dict, search_dispatch):
                 return {"pmid": paper["pmid"], "summary": "", "note": "No relevant passage was found in this paper."}
 
             # summarize evidence passages
-            print(
-                f"[PMID {paper['pmid']}] Generating passage summaries...")
+            logger.info("passage-summary: PMID %s start", paper["pmid"])
             passage_summaries = await asyncio.gather(*(summarize_passage(psg, tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used) for psg in passage_df["text"]), return_exceptions=True)
+            for i, item in enumerate(passage_summaries):
+                if isinstance(item, Exception):
+                    log_exception(
+                        logger,
+                        f"passage-summary: PMID {paper['pmid']} passage {i + 1} failed",
+                        item,
+                    )
+                    passage_summaries[i] = CONFIG.NO_FUNCTION_MARKER
 
             passage_df["summary"] = passage_summaries
 
@@ -170,41 +189,60 @@ async def async_discover(args, locks_dict, search_dispatch):
             valid_indices = passage_df[passage_df["summary"]
                                        != CONFIG.NO_FUNCTION_MARKER].index
             if len(valid_indices) == 0:
+                logger.warning(
+                    "passage-summary: PMID %s revealed no function", paper["pmid"])
                 return {"pmid": paper["pmid"], "summary": "", "note": "No function was revealed by this paper."}
 
             # generate article summary
-            print(
-                f"[PMID {paper['pmid']}] Generating the article summary...")
+            logger.info("article-summary: PMID %s start", paper["pmid"])
             try:
                 article_summary = await summarize_article(
                     passage_df.loc[valid_indices, "summary"], tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used)
-            except Exception as e:
+            except Exception:
+                logger.exception(
+                    "article-summary: PMID %s failed", paper["pmid"])
                 return {"pmid": paper["pmid"], "summary": "", "note": "An error occurred while generating the summary."}
 
             # verify article summaries
-            print(
-                f"[PMID {paper['pmid']}] Verifying the article summary...")
+            logger.info("verify: PMID %s start", paper["pmid"])
             try:
                 veri_summary, final_claims, revision_list = await verify_article_summary(
                     article_summary, passage_df.loc[valid_indices, "text"], tracker, prompt_paramters, tracker_lock, openai_semaphore, model=model_used)
-            except Exception as e:
+            except Exception:
+                logger.exception("verify: PMID %s failed", paper["pmid"])
                 return {"pmid": paper["pmid"], "summary": "", "brief": "", "note": "An error occurred while verifying the summary."}
 
+            if veri_summary == "Verification Failed":
+                logger.error("verify: PMID %s returned no verified claims",
+                             paper["pmid"])
+
             # generate brief from verified summary
-            print(f"[PMID {paper['pmid']}] Generating brief...")
+            logger.info("brief: PMID %s start", paper["pmid"])
             try:
                 brief_obj = await generate_brief_from_summary(
                     veri_summary, prompt_paramters, tracker, tracker_lock, openai_semaphore, model=model_used)
-            except Exception as e:
+            except Exception:
+                logger.exception("brief: PMID %s failed", paper["pmid"])
                 brief_obj = {}
 
             return {"pmid": paper["pmid"], "summary": veri_summary, "brief": brief_obj, "note": "", "unrevised_summary": article_summary, "revision_list": revision_list}
 
         # verified_article_summaries has the same length as papers_to_review
         verified_article_summaries = await asyncio.gather(*(review_the_paper(papers_to_review[i], passage_df_list[i], args, openai_semaphore) for i in range(len(papers_to_review))), return_exceptions=True)
+        for i, item in enumerate(verified_article_summaries):
+            if isinstance(item, Exception):
+                pmid = papers_to_review[i]["pmid"]
+                log_exception(
+                    logger, f"review: PMID {pmid} failed", item)
+                verified_article_summaries[i] = {
+                    "pmid": pmid,
+                    "summary": "",
+                    "brief": {},
+                    "note": "An error occurred while reviewing this paper.",
+                }
 
         # Check if any paper had an error note
-        if any(d.get("note", "").startswith("An error") for d in verified_article_summaries if isinstance(d, dict)):
+        if any(d.get("note", "").startswith("An error") for d in verified_article_summaries):
             async with error_genes_lock:
                 error_genes.append(g_primary_name)
 
@@ -241,7 +279,7 @@ async def async_discover(args, locks_dict, search_dispatch):
                     })
 
         # Generate synopsis from briefs
-        print("Generating synopsis from briefs...")
+        logger.info("synopsis: start")
         synopsis = await generate_synopsis_from_briefs(
             structured_briefs, prompt_paramters, tracker, tracker_lock, semaphore, model=model_used)
 
@@ -256,7 +294,7 @@ async def async_discover(args, locks_dict, search_dispatch):
             report_dict["PMID"] = "\n".join(synopsis_out["pmids"])
 
             # save synopsis
-            print(f"{g_primary_name} synopsis finished")
+            logger.info("synopsis: done")
             synopsis_path = project_dir / CONFIG.SYNOPSES_SUBDIR / f"{g_primary_name}_synopsis.txt"
             try:
                 write_text_utf8(synopsis_path, synopsis_text_integrated)
@@ -298,8 +336,7 @@ async def async_discover(args, locks_dict, search_dispatch):
                 citations_map[str(paper["pmid"])] = str(paper["num_citations"])
 
         # generate paper-level HTML reports
-        print(
-            f"Generating paper-level HTML reports for {g_primary_name}...")
+        logger.info("html: paper reports start")
         for i, paper in enumerate(papers_to_review):
             pmid = paper["pmid"]
             citation = paper["citation"]
@@ -322,10 +359,9 @@ async def async_discover(args, locks_dict, search_dispatch):
                         note=note,
                         num_citations=paper.get("num_citations", "")
                     )
-                    # print(f"  Generated HTML: {html_path.name}")
-                except Exception as e:
-                    logger.error(
-                        f"Failed to generate HTML for {g_primary_name} PMID {pmid}: {e}")
+                except Exception:
+                    logger.exception(
+                        "html: PMID %s paper report failed", pmid)
 
         # append to report and usage files using helper functions
         await write_report_entry(project_dir, report_dict, out_report_lock, "discover")
@@ -341,16 +377,18 @@ async def async_discover(args, locks_dict, search_dispatch):
     # Initialize citation counts map for HTML reports
     citations_map = {}
 
-    results = await asyncio.gather(*(per_gene_discover(g, args, client_async, openai_semaphore, error_genes, citations_map) for g in g_list), return_exceptions=True)
+    results = await asyncio.gather(*(per_gene_discover(qid, g, args, client_async, openai_semaphore, error_genes, citations_map) for qid, g in enumerate(g_list, start=1)), return_exceptions=True)
 
-    # Collect all report_dicts from successful results (filter out exceptions and None values)
+    # Collect all report_dicts and attribute failures to their query ids.
     all_report_dicts = []
-    for result in results:
+    for (qid, gene), result in zip(enumerate(g_list, start=1), results):
         if isinstance(result, dict):
             all_report_dicts.append(result)
         elif isinstance(result, Exception):
-            logger.error(
-                f"Gene processing failed with exception: {result}")
+            set_query_id(qid)
+            log_exception(
+                logger, f"gene processing failed: {gene}", result)
+    set_query_id(0)
 
     # Generate HTML report after all genes are processed
     try:
@@ -362,15 +400,17 @@ async def async_discover(args, locks_dict, search_dispatch):
             sort_by_gene=True,
             citations_map=citations_map
         )
-        print(f"HTML report generated: {html_path}")
-    except Exception as e:
-        print(f"Warning: Failed to generate HTML report: {e}")
+        logger.info("html: report generated: %s", html_path)
+    except Exception:
+        logger.exception("html: report generation failed")
 
     # Write error genes to file
     if error_genes:
         error_genes_path = project_dir / "error_genes.txt"
         with open(error_genes_path, "w", encoding="utf-8") as file:
             file.write("\n".join(error_genes))
-        print(f"Error genes written to: {error_genes_path}")
+        logger.info("errors: genes written to %s", error_genes_path)
 
+    logger.info(
+        "done: queries=%d errors=%d", len(g_list), len(error_genes))
     return 0

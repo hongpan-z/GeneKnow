@@ -21,6 +21,10 @@ import re
 import requests
 import asyncio
 
+from geneknow.core.http import (
+    FULLTEXT_RETRY_DELAYS, get_with_retries, head_with_retries,
+)
+
 
 def validate_pmcid(pmcid: str) -> str:
     """
@@ -75,10 +79,15 @@ async def get_latest_version(pmcid: str, pmc_lock, timeout: int = 10) -> int:
         url = f"{base_url}/{pmcid}.{version}/{pmcid}.{version}.xml"
 
         try:
-            async with pmc_lock:
-                response = requests.head(
-                    url, timeout=timeout, allow_redirects=True)
-                await asyncio.sleep(0.05)
+            response = await head_with_retries(
+                url,
+                lock=pmc_lock,
+                delays=FULLTEXT_RETRY_DELAYS,
+                label=f"PMC version {pmcid}.{version}",
+                timeout=timeout,
+                allow_redirects=True,
+            )
+            await asyncio.sleep(0.05)
 
             if response.status_code == 200:
                 # Version exists, continue checking
@@ -148,9 +157,14 @@ async def download_pmc_xml(pmcid: str, pmc_lock, timeout: int = 10) -> dict:
 
     # Download XML
     try:
-        async with pmc_lock:
-            response = requests.get(download_url, timeout=timeout)
-            await asyncio.sleep(0.05)
+        response = await get_with_retries(
+            download_url,
+            lock=pmc_lock,
+            delays=FULLTEXT_RETRY_DELAYS,
+            label=f"PMC full text {validated_pmcid}",
+            timeout=timeout,
+        )
+        await asyncio.sleep(0.05)
 
         if response.status_code == 200 and response.text.strip():
             return {"xml_text": response.text, "note": ""}

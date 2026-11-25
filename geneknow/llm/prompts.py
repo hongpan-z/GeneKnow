@@ -1,5 +1,6 @@
 from openai import AsyncOpenAI
 from geneknow.core.config import CONFIG
+from geneknow.core.logging import get_logger
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.processing.text import generate_prompt_insert, jaccard_similarity
 import json
@@ -7,6 +8,8 @@ import jsonschema
 from typing import Any, Iterable, Mapping, Tuple
 import asyncio
 import pandas as pd
+
+logger = get_logger(__name__)
 
 CLAIM_SCHEMA = {
     "title": "ClaimsObject",
@@ -266,7 +269,7 @@ async def extract_claims(
         List of claim dictionaries with format [{"id": int, "claim": str}, ...]
         Returns empty list if extraction fails or no claims found.
     """
-    print("Extracting claims from summary")
+    logger.debug("extract-claims: start")
     n_attempts = max_attempts
 
     while n_attempts > 0:
@@ -346,7 +349,7 @@ Instructions:
 
         return claims
 
-    print("Failed to extract claims after all attempts")
+    logger.warning("extract-claims: failed after all attempts")
     return []
 
 
@@ -378,7 +381,7 @@ async def verify_claims_against_passage(
         [{"id": int, "support": "yes"/"no"/"partial", "new": str}, ...]
         Returns empty list if verification fails.
     """
-    print("Verifying valid passage: " + passage[0:30] + "...")
+    logger.debug("verify: passage %s...", passage[:30])
     n_attempts = max_attempts
 
     while n_attempts > 0:
@@ -771,18 +774,19 @@ async def verify_article_summary(target_summary, passages: pd.core.series.Series
 
     if len(claims) == 0:
         if verbose:
-            print("No claims extracted from summary")
+            logger.debug("verify: no claims extracted")
         return target_summary
 
     if verbose:
-        print(f"Extracted {len(claims)} claims from summary")
+        logger.debug("verify: extracted %d claims", len(claims))
         for claim in claims:
-            print(f"  Claim {claim['id']}: {claim['claim']}")
-        print()  # Blank line separator
+            logger.debug(
+                "verify: claim %s: %s", claim["id"], claim["claim"])
 
     # Step 2: Verify claims against all passages
     if verbose:
-        print(f"Verifying claims against {len(passages)} passages...")
+        logger.debug(
+            "verify: checking claims against %d passages", len(passages))
 
     veri_report_list = await verify_claims_against_passages(
         claims=claims,
@@ -803,24 +807,23 @@ async def verify_article_summary(target_summary, passages: pd.core.series.Series
         claims, veri_report_list, classification)
 
     if verbose:
-        print(
-            f"Claims to keep: {len(classification['keep_cids'])} (IDs: {classification['keep_cids']})")
-        print(
-            f"Claims to revise: {len(classification['revise_cids'])} (IDs: {classification['revise_cids']})")
-        print(
-            f"Claims to delete: {len(classification['delete_cids'])} (IDs: {classification['delete_cids']})")
-        print(f"Generated {len(revision_list)} revisions")
-        print(f"Final claims after reindex: {len(final_claims)}")
-        print("Revisions to apply:")
+        logger.debug(
+            "verify: keep=%s revise=%s delete=%s",
+            classification["keep_cids"],
+            classification["revise_cids"],
+            classification["delete_cids"],
+        )
+        logger.debug(
+            "verify: %d revisions for %d final claims",
+            len(revision_list), len(final_claims))
         for revision in revision_list:
-            new_text = revision['new'] if revision['new'] else ""
-            print(
-                f"  Claim {revision['id']}: \"{revision['old']}\" → \"{new_text}\"")
-        print()  # Blank line separator
+            logger.debug(
+                "verify: revision %s: %r -> %r",
+                revision["id"], revision["old"], revision["new"])
 
     # Step 5: Revise claims with missing context
     if verbose:
-        print("Applying revisions to summary...")
+        logger.debug("verify: applying revisions")
 
     verified_summary = await apply_revisions_to_summary(
         summary=target_summary,
@@ -833,14 +836,12 @@ async def verify_article_summary(target_summary, passages: pd.core.series.Series
     )
 
     if len(revision_list) == 0:
-        print("No revisions to apply")
+        logger.debug("verify: no revisions to apply")
     else:
-        print(f"{len(revision_list)} revision(s) were applied")
+        logger.debug("verify: %d revision(s) applied", len(revision_list))
 
     if verbose:
-        print("Verified summary:")
-        print(verified_summary)
-        print("Summary verification complete")
+        logger.debug("verify: summary complete: %s", verified_summary)
 
     return verified_summary, final_claims, revision_list
 
@@ -871,7 +872,7 @@ async def categorize_claims(
         [{"id": int, "claim": str, "category": str}, ...]
         Returns empty list if categorization fails.
     """
-    print("Categorizing claims...")
+    logger.debug("categorize: start")
     n_attempts = max_attempts
 
     while n_attempts > 0:
@@ -955,7 +956,7 @@ Instructions:
 
         return categorized_claims
 
-    print("Failed to categorize claims after all attempts")
+    logger.warning("categorize: failed after all attempts")
     return []
 
 
@@ -1062,7 +1063,8 @@ Example:
             return brief_obj
         except (json.JSONDecodeError, jsonschema.exceptions.ValidationError):
             if n_attempts == 0:
-                print("Failed to generate valid structured brief after all attempts")
+                logger.warning(
+                    "brief: failed to generate valid structured result")
                 return {}
             continue
 
