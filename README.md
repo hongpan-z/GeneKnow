@@ -129,6 +129,7 @@ geneknow discover \
 | `--max-aliases` | Max number of gene aliases accepted per gene, including the official NCBI symbol. Default: `2`. |
 | `--prerun` | Run search and retrieval only (no LLM work) and write `prerun_report.csv`. |
 | `--local-fulltext-dir` | Folder of manually downloaded `.xml`, `.txt`, or `.md` full texts, matched by PMCID. |
+| `--save-xml` | Save API-downloaded full-text XML files to `<outdir>/<name>/fulltext/`. |
 | `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
 
 ---
@@ -170,6 +171,7 @@ geneknow inspect \
 | `--max-aliases` | Max number of gene aliases accepted per gene, including the official NCBI symbol. Default: `2`. |
 | `--prerun` | Run retrieval only (no LLM work) and write `prerun_report.csv`. |
 | `--local-fulltext-dir` | Folder of manually downloaded `.xml`, `.txt`, or `.md` full texts, matched by PMCID. |
+| `--save-xml` | Save API-downloaded full-text XML files to `<outdir>/<name>/fulltext/`. |
 | `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
 
 ---
@@ -182,9 +184,11 @@ geneknow inspect \
 require `OPENAI_API_KEY` and writes `<outdir>/<name>/prerun_report.csv`.
 Discover prerun logs each search result and retrieval outcome. Inspect prerun
 logs the target paper and per-gene passage retrieval. API-downloaded XML files
-are saved as `PMC<digits>.xml` to `--local-fulltext-dir` when provided,
-otherwise to `<outdir>/<name>/fulltext/`. Existing files are never overwritten.
-The `prerun_report.csv` `SavedXML` column records the saved path.
+are saved as `PMC<digits>.xml` to `<outdir>/<name>/fulltext/` only when
+`--save-xml` is provided; `--local-fulltext-dir` remains an input-only
+location. Existing files are never overwritten. `--save-xml` also persists
+API-downloaded XML during regular discover and inspect runs. The
+`prerun_report.csv` `SavedXML` column records the saved path.
 
 Manually downloaded full texts can be placed in a folder and passed with
 `--local-fulltext-dir`. When that folder is provided, GeneKnow checks it first
@@ -222,7 +226,7 @@ Results are saved under `outdir/name/`:
 - `GeneKnow_report.html` — HTML report (discover mode)
 - `geneknow.log` — Detailed run log (`DEBUG` and above, including tracebacks)
 - `prerun_report.csv` — Search/retrieval status when `--prerun` is used
-- `fulltext/` — XML files saved by prerun when no local-fulltext folder is set
+- `fulltext/` — XML files saved when `--save-xml` is used (discover, inspect, or prerun)
 - `token_usage.csv` — LLM token usage per gene
 - `synopses/` — Gene-level synthesized synopses (discover mode)
 - `article_summaries/` — Per-paper summaries (discover mode)

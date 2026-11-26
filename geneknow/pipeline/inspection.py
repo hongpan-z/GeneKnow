@@ -19,8 +19,9 @@ from geneknow.processing.retrieval import (
 )
 from geneknow.utils.helpers import (
     TargetPaperError, validate_project_name, initialize_output_files,
-    resolve_gene_source, get_target_paper, write_report_entry,
-    write_usage_entry, early_cancel, prepare_gene_context, write_text_utf8
+    resolve_gene_source, resolve_fulltext_save_dir, get_target_paper,
+    write_report_entry, write_usage_entry, early_cancel, prepare_gene_context,
+    write_text_utf8
 )
 
 logger = get_logger(__name__)
@@ -59,6 +60,10 @@ async def async_inspect(args, locks_dict):
     except OSError as exc:
         logger.error("%s", exc)
         return 1
+
+    save_dir = resolve_fulltext_save_dir(args, project_dir)
+    if save_dir is not None:
+        logger.info("retrieve: XML downloads saved to %s", save_dir)
 
     ct_all_names = args.context
 
@@ -108,7 +113,8 @@ async def async_inspect(args, locks_dict):
 
     # read full text
     full_text_return = await download_paper_xml(
-        target_pmcid, pmc_lock, europepmc_lock, local_index=local_index)
+        target_pmcid, pmc_lock, europepmc_lock, local_index=local_index,
+        save_dir=save_dir)
     if full_text_return["note"] != "":
         return 1
 

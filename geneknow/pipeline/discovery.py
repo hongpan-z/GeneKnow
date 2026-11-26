@@ -21,8 +21,8 @@ from geneknow.processing.html import generate_html_report, generate_paper_html_r
 from geneknow.processing.text import generate_query, format_synopsis
 from geneknow.utils.helpers import (
     validate_project_name, initialize_output_files, resolve_gene_source,
-    write_report_entry, write_usage_entry, early_cancel, prepare_gene_context,
-    write_text_utf8
+    resolve_fulltext_save_dir, write_report_entry, write_usage_entry,
+    early_cancel, prepare_gene_context, write_text_utf8
 )
 
 logger = get_logger(__name__)
@@ -81,6 +81,10 @@ async def async_discover(args, locks_dict, search_dispatch):
     except OSError as exc:
         logger.error("%s", exc)
         return 1
+
+    save_dir = resolve_fulltext_save_dir(args, project_dir)
+    if save_dir is not None:
+        logger.info("retrieve: XML downloads saved to %s", save_dir)
 
     search_fun = search_dispatch[args.search_engine]
 
@@ -170,7 +174,7 @@ async def async_discover(args, locks_dict, search_dispatch):
             pubmed_res, args.max_papers, args.max_passages,
             [g_primary_name] + g_secondary_names, ct_all_names,
             pmc_lock, europepmc_lock, args.suffix_allowed,
-            local_index=local_index)
+            local_index=local_index, save_dir=save_dir)
         papers_to_review = out_dict["papers_to_review"]
         passage_df_list = out_dict["passage_df_list"]
 

@@ -178,6 +178,12 @@ def build_parser() -> argparse.ArgumentParser:
         help='Folder of manually downloaded .xml/.txt/.md full texts, matched by PMCID.'
     )
     p_discover.add_argument(
+        "--save-xml",
+        action="store_true",
+        dest="save_xml",
+        help='Save API-downloaded full-text XML files to <outdir>/<name>/fulltext/.'
+    )
+    p_discover.add_argument(
         "--auto-alias",
         action="store_true",
         dest="auto_alias",
@@ -262,6 +268,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help='Folder of manually downloaded .xml/.txt/.md full texts, matched by PMCID.'
+    )
+    p_inspect.add_argument(
+        "--save-xml",
+        action="store_true",
+        dest="save_xml",
+        help='Save API-downloaded full-text XML files to <outdir>/<name>/fulltext/.'
     )
     p_inspect.add_argument(
         "--auto-alias",

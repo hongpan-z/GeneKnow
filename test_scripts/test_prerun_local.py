@@ -11,6 +11,7 @@ import requests
 from geneknow.cli import build_parser
 from geneknow.utils import helpers
 from geneknow.core.logging import configure_logging
+from geneknow.utils.helpers import resolve_fulltext_save_dir
 from geneknow.pipeline import prerun
 from geneknow.processing import retrieval
 from geneknow.processing.retrieval import (
@@ -45,6 +46,7 @@ def make_args(tmp_path, **overrides):
         max_passages=2,
         suffix_allowed=True,
         local_fulltext_dir=None,
+        save_xml=False,
     )
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -64,6 +66,36 @@ def test_cli_parses_prerun_and_local_fulltext(tmp_path):
         "--pmid", "1", "--prerun",
     ])
     assert args.prerun is True
+
+
+def test_cli_parses_save_xml(tmp_path):
+    parser = build_parser()
+    for command, extra in [
+        ("discover", []),
+        ("inspect", ["--pmid", "1"]),
+    ]:
+        args = parser.parse_args([
+            command, "-g", "GENEA", "-c", "GBM", "-n", "p",
+            "--save-xml", *extra,
+        ])
+        assert args.save_xml is True
+
+    args = parser.parse_args(["discover", "-g", "GENEA", "-c", "GBM", "-n", "p"])
+    assert args.save_xml is False
+
+
+def test_resolve_fulltext_save_dir(tmp_path):
+    project_dir = tmp_path / "project"
+    args = SimpleNamespace(
+        save_xml=False, local_fulltext_dir=tmp_path / "local")
+
+    assert resolve_fulltext_save_dir(args, project_dir) is None
+    assert not (project_dir / "fulltext").exists()
+
+    args.save_xml = True
+    save_dir = resolve_fulltext_save_dir(args, project_dir)
+    assert save_dir == project_dir / "fulltext"
+    assert save_dir.is_dir()
 
 
 def test_extract_paragraphs_from_text_keeps_captions():
@@ -259,6 +291,89 @@ def test_prerun_discover_writes_status_rows(tmp_path, monkeypatch):
     assert any(
         row["SearchStatus"] == "no_results" for _, row in report.iterrows()
     )
+
+
+def test_prerun_discover_passes_save_dir_only_with_flag(tmp_path, monkeypatch):
+    captured = []
+
+    async def fake_search(query, **kwargs):
+        return [{"pmid": "1", "pmcid": "PMC1", "title": "Paper A"}]
+
+    async def fake_retrieve(paper_list, *args, attempt_log=None,
+                            save_dir=None, **kwargs):
+        captured.append(save_dir)
+        attempt_log.append({
+            "pmid": paper_list[0]["pmid"],
+            "pmcid": paper_list[0]["pmcid"],
+            "status": "ok",
+            "source": "europepmc",
+            "saved_path": "",
+            "note": "",
+            "passages": 1,
+        })
+        return {"papers_to_review": paper_list, "passage_df_list": []}
+
+    monkeypatch.setattr(prerun, "retrieve_passages_from_papers", fake_retrieve)
+    locks = {
+        "pubmed_lock": asyncio.Lock(),
+        "europepmc_lock": asyncio.Lock(),
+        "scopus_lock": asyncio.Lock(),
+        "pmc_lock": asyncio.Lock(),
+        "ncbi_lock": asyncio.Lock(),
+    }
+
+    off_args = make_args(tmp_path / "off", genes=["GENEA"])
+    asyncio.run(prerun.async_prerun_discover(
+        off_args, locks, {"pubmed": fake_search}))
+
+    on_args = make_args(tmp_path / "on", genes=["GENEA"], save_xml=True)
+    asyncio.run(prerun.async_prerun_discover(
+        on_args, locks, {"pubmed": fake_search}))
+
+    assert captured == [
+        None,
+        tmp_path / "on" / "project" / "fulltext",
+    ]
+
+
+def test_prerun_inspect_passes_save_dir_only_with_flag(tmp_path, monkeypatch):
+    captured = []
+
+    async def fake_target(args, europepmc_lock):
+        return [{"pmid": "1", "pmcid": "PMC1", "title": "Target"}]
+
+    async def fake_download(pmcid, pmc_lock, europepmc_lock,
+                            *, local_index=None, save_dir=None):
+        captured.append(save_dir)
+        return {
+            "xml_text": "SOX2 marks glioblastoma stem cells.",
+            "note": "",
+            "source": "europepmc",
+            "source_format": "xml",
+            "saved_path": "",
+            "attempts": [],
+        }
+
+    monkeypatch.setattr(prerun, "get_target_paper", fake_target)
+    monkeypatch.setattr(prerun, "download_paper_xml", fake_download)
+    locks = {
+        "europepmc_lock": asyncio.Lock(),
+        "pmc_lock": asyncio.Lock(),
+        "ncbi_lock": asyncio.Lock(),
+    }
+
+    off_args = make_args(
+        tmp_path / "off", command="inspect", genes=["SOX2"])
+    asyncio.run(prerun.async_prerun_inspect(off_args, locks))
+
+    on_args = make_args(
+        tmp_path / "on", command="inspect", genes=["SOX2"], save_xml=True)
+    asyncio.run(prerun.async_prerun_inspect(on_args, locks))
+
+    assert captured == [
+        None,
+        tmp_path / "on" / "project" / "fulltext",
+    ]
 
 
 def test_target_network_error_becomes_target_paper_error(monkeypatch):

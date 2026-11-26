@@ -17,7 +17,7 @@ from geneknow.processing.text import generate_query
 from geneknow.services.gene_lookup import get_gene_aliases
 from geneknow.utils.helpers import (
     TargetPaperError, get_target_paper, resolve_gene_source,
-    validate_project_name,
+    resolve_fulltext_save_dir, validate_project_name,
 )
 
 logger = get_logger(__name__)
@@ -88,18 +88,16 @@ def _prepare(args):
         return None
 
     g_list = resolve_gene_source(args)
-    local_dir = getattr(args, "local_fulltext_dir", None)
-    if local_dir is not None:
-        save_dir = Path(local_dir)
-    else:
-        save_dir = project_dir / CONFIG.FULLTEXT_SUBDIR
-        save_dir.mkdir(parents=True, exist_ok=True)
+    save_dir = resolve_fulltext_save_dir(args, project_dir)
 
     logger.info(
         "prerun %s project=%s genes=%d",
         getattr(args, "command", ""), args.name, len(g_list))
     logger.info("log file: %s", project_dir / CONFIG.LOG_FILENAME)
-    logger.info("prerun: XML downloads saved to %s", save_dir)
+    if save_dir is not None:
+        logger.info("prerun: XML downloads saved to %s", save_dir)
+    else:
+        logger.info("prerun: XML saving disabled (use --save-xml to enable)")
     return project_dir, local_index, g_list, save_dir
 
 

@@ -58,6 +58,15 @@ def resolve_gene_source(args: argparse.Namespace) -> list:
         exit(1)
 
 
+def resolve_fulltext_save_dir(args: argparse.Namespace, project_dir: Path):
+    """Return the XML save directory for this run, or None when disabled."""
+    if not getattr(args, "save_xml", False):
+        return None
+    save_dir = Path(project_dir) / CONFIG.FULLTEXT_SUBDIR
+    save_dir.mkdir(parents=True, exist_ok=True)
+    return save_dir
+
+
 async def get_target_paper(args: argparse.Namespace, europepmc_lock) -> list:
     """Resolve specified paper from --pmid or --pmcid arguments.
 
