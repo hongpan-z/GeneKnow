@@ -32,11 +32,13 @@ class GeneKnowConfig:
     # File paths and subdirectories
     REPORT_FILENAME: str = "GeneKnow_report.csv"
     REPORT_HTML_FILENAME: str = "GeneKnow_report.html"
+    PRERUN_REPORT_FILENAME: str = "prerun_report.csv"
     LOG_FILENAME: str = "geneknow.log"
     USAGE_FILENAME: str = "token_usage.csv"
     SYNOPSES_SUBDIR: str = "synopses"
     ARTICLE_SUMMARIES_SUBDIR: str = "article_summaries"
     EVIDENCE_PASSAGES_SUBDIR: str = "evidence_passages"
+    FULLTEXT_SUBDIR: str = "fulltext"
     INTERMEDIATE_SUBDIR: str = "intermediate"
 
 

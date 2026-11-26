@@ -1,5 +1,4 @@
-import requests
-from geneknow.api.europepmc import get_metadata_from_europepmc
+from geneknow.api.europepmc import get_metadata_for_pmids
 from geneknow.core.http import SEARCH_RETRY_DELAYS, get_with_retries
 from geneknow.core.logging import get_logger
 import asyncio
@@ -85,24 +84,20 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kw
 
     #     time.sleep(0.35)  # avoid reaching request limit
 
-    # Use europepmc to fetch paper metadata
+    # Use Europe PMC to fetch metadata for all PMIDs in batches.
+    try:
+        metadata_map = await get_metadata_for_pmids(europepmc_lock, ids)
+    except Exception:
+        logger.exception("search: batch metadata lookup failed")
+        metadata_map = {}
+
     metadata = []
     for pmid in ids:
-        try:
-            full_metadata = await get_metadata_from_europepmc(europepmc_lock=europepmc_lock, pmid=pmid)
-        except requests.exceptions.RequestException as exc:
-            logger.warning(
-                "search: metadata failed for PMID %s: %s", pmid, exc)
-            full_metadata = ""
-        except Exception:
-            logger.exception(
-                "search: metadata lookup failed for PMID %s", pmid)
-            full_metadata = ""
-
+        full_metadata = metadata_map.get(pmid, [])
         pmcid = ""
         title = ""
         num_citations = ""
-        if full_metadata and len(full_metadata) > 0:
+        if full_metadata:
             pmcid = full_metadata[0].get("pmcid", "") or ""
             title = full_metadata[0].get("title", "") or ""
             num_citations = full_metadata[0].get("citedByCount", "") or ""
@@ -112,8 +107,7 @@ async def search_pubmed(query, pubmed_lock, europepmc_lock, max_results=50, **kw
             "pmcid": pmcid,
             "title": title,
             "num_citations": num_citations,
-            "europepmc_metadata": full_metadata
-            if isinstance(full_metadata, list) and full_metadata else None,
+            "europepmc_metadata": full_metadata or None,
         })
 
     sort = kwargs.get("sort", "relevance")

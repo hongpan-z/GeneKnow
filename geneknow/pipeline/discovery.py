@@ -14,7 +14,9 @@ from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.llm.prompts import (summarize_passage, summarize_article, verify_article_summary,
                                   generate_synopsis, generate_brief_from_summary, generate_synopsis_from_briefs)
 from geneknow.api.europepmc import format_apa_from_europepmc
-from geneknow.processing.retrieval import retrieve_passages_from_papers
+from geneknow.processing.retrieval import (
+    prepare_local_fulltext_index, retrieve_passages_from_papers,
+)
 from geneknow.processing.html import generate_html_report, generate_paper_html_report
 from geneknow.processing.text import generate_query, format_synopsis
 from geneknow.utils.helpers import (
@@ -72,6 +74,13 @@ async def async_discover(args, locks_dict, search_dispatch):
     # Create project subdirectory
     project_dir = args.outdir / args.name
     configure_logging(project_dir / CONFIG.LOG_FILENAME)
+
+    try:
+        local_index = prepare_local_fulltext_index(
+            getattr(args, "local_fulltext_dir", None))
+    except OSError as exc:
+        logger.error("%s", exc)
+        return 1
 
     search_fun = search_dispatch[args.search_engine]
 
@@ -157,8 +166,11 @@ async def async_discover(args, locks_dict, search_dispatch):
                                       error_genes, error_genes_lock)
 
         # second-step retreive: retrieve evidence passages
-        out_dict = await retrieve_passages_from_papers(pubmed_res, args.max_papers, args.max_passages, [
-            g_primary_name] + g_secondary_names, ct_all_names, pmc_lock, europepmc_lock, args.suffix_allowed)
+        out_dict = await retrieve_passages_from_papers(
+            pubmed_res, args.max_papers, args.max_passages,
+            [g_primary_name] + g_secondary_names, ct_all_names,
+            pmc_lock, europepmc_lock, args.suffix_allowed,
+            local_index=local_index)
         papers_to_review = out_dict["papers_to_review"]
         passage_df_list = out_dict["passage_df_list"]
 

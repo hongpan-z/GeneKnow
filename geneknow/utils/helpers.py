@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 import os
 import pandas as pd
+import requests
 
 from geneknow.core.config import CONFIG, CSV_HEADERS
 from geneknow.processing.text import read_in_gene_list, generate_prompt_insert
@@ -15,6 +16,10 @@ from geneknow.services.gene_lookup import get_gene_aliases
 
 # Setup logging
 logger = logging.getLogger(__name__)
+
+
+class TargetPaperError(RuntimeError):
+    """Raised when an inspect target paper cannot be resolved."""
 
 # Global locks (defined in cli.py, imported here for reference)
 # These are passed as parameters to avoid circular imports
@@ -66,29 +71,39 @@ async def get_target_paper(args: argparse.Namespace, europepmc_lock) -> list:
 
     Returns:
         Paper metadata dict
+
+    Raises:
+        TargetPaperError: If the target paper cannot be resolved.
     """
     if args.pmid is not None:
         if args.pmcid is not None:
             logger.warning(
                 "Both --pmid and --pmcid are provided, will use --pmid.")
-        meta_return = await get_metadata_from_europepmc(europepmc_lock=europepmc_lock, pmid=args.pmid)
+        try:
+            meta_return = await get_metadata_from_europepmc(
+                europepmc_lock=europepmc_lock, pmid=args.pmid)
+        except requests.exceptions.RequestException as exc:
+            raise TargetPaperError(
+                f"Requesting paper metadata failed: {exc}") from exc
         if len(meta_return) == 0:
-            logger.error(
+            raise TargetPaperError(
                 "Requesting paper metadata failed, please provide valid PMID.")
-            exit(1)
         if "pmcid" not in meta_return[0] or meta_return[0]["pmcid"] == "":
-            logger.error(
+            raise TargetPaperError(
                 "Requested paper has not been archived by PubMed Central (PMC).")
-            exit(1)
     elif args.pmcid is not None:
-        meta_return = await get_metadata_from_europepmc(europepmc_lock=europepmc_lock, pmcid=args.pmcid)
+        try:
+            meta_return = await get_metadata_from_europepmc(
+                europepmc_lock=europepmc_lock, pmcid=args.pmcid)
+        except requests.exceptions.RequestException as exc:
+            raise TargetPaperError(
+                f"Requesting paper metadata failed: {exc}") from exc
         if len(meta_return) == 0:
-            logger.error(
+            raise TargetPaperError(
                 "Requesting paper metadata failed, please provide valid PMCID.")
-            exit(1)
     else:
-        logger.error("At least one of --pmid and --pmcid should be provided.")
-        exit(1)
+        raise TargetPaperError(
+            "At least one of --pmid and --pmcid should be provided.")
 
     return meta_return
 

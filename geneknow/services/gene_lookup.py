@@ -35,8 +35,9 @@ async def get_gene_metadata_by_symbol(
 
     async with ncbi_lock:
         try:
-            r = requests.get(url, headers=headers,
-                             params=params, timeout=timeout)
+            r = await asyncio.to_thread(
+                requests.get, url,
+                headers=headers, params=params, timeout=timeout)
             await asyncio.sleep(0.1)
         except requests.exceptions.RequestException as exc:
             logger.warning(

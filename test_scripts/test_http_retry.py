@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import threading
+import time
 from types import SimpleNamespace
 
 import requests
@@ -45,6 +47,68 @@ def test_search_retries_three_times(monkeypatch):
 
     assert response.status_code == 200
     assert len(calls) == 3
+
+
+def test_blocking_http_does_not_block_event_loop(monkeypatch):
+    def slow_get(url, **kwargs):
+        time.sleep(0.2)
+        return _response()
+
+    monkeypatch.setattr(http.requests, "get", slow_get)
+    ticks = 0
+
+    async def ticker():
+        nonlocal ticks
+        for _ in range(10):
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    async def main():
+        await asyncio.gather(
+            http.get_with_retries(
+                "https://example.test",
+                lock=asyncio.Lock(),
+                delays=(),
+                label="slow request",
+            ),
+            ticker(),
+        )
+
+    asyncio.run(main())
+    assert ticks >= 5
+
+
+def test_http_threads_are_bounded_by_lock(monkeypatch):
+    active = 0
+    max_active = 0
+    guard = threading.Lock()
+
+    def slow_get(url, **kwargs):
+        nonlocal active, max_active
+        with guard:
+            active += 1
+            max_active = max(max_active, active)
+        time.sleep(0.03)
+        with guard:
+            active -= 1
+        return _response()
+
+    monkeypatch.setattr(http.requests, "get", slow_get)
+
+    async def main():
+        lock = asyncio.Lock()
+        await asyncio.gather(*(
+            http.get_with_retries(
+                "https://example.test",
+                lock=lock,
+                delays=(),
+                label="serialized request",
+            )
+            for _ in range(10)
+        ))
+
+    asyncio.run(main())
+    assert max_active == 1
 
 
 def test_search_retries_retryable_status(monkeypatch):
@@ -117,7 +181,7 @@ def test_fulltext_retries_twice(monkeypatch):
     assert len(calls) == 2
 
 
-def test_metadata_network_warning_has_no_traceback(monkeypatch, caplog):
+def test_search_pubmed_handles_empty_batch_metadata(monkeypatch):
     fake_search_response = SimpleNamespace(
         raise_for_status=lambda: None,
         json=lambda: {"esearchresult": {"idlist": ["111"]}},
@@ -126,28 +190,22 @@ def test_metadata_network_warning_has_no_traceback(monkeypatch, caplog):
     async def fake_get_with_retries(*args, **kwargs):
         return fake_search_response
 
-    async def fail_metadata(*args, **kwargs):
-        raise requests.exceptions.ConnectionError("down")
+    async def fake_batch(*args, **kwargs):
+        return {"111": []}
 
     monkeypatch.setattr(pubmed, "get_with_retries", fake_get_with_retries)
-    monkeypatch.setattr(pubmed, "get_metadata_from_europepmc", fail_metadata)
+    monkeypatch.setattr(pubmed, "get_metadata_for_pmids", fake_batch)
     monkeypatch.setattr(pubmed.asyncio, "sleep", _no_sleep_async)
 
-    with caplog.at_level(logging.WARNING, logger="geneknow"):
-        papers = asyncio.run(pubmed.search_pubmed(
-            query="test",
-            pubmed_lock=asyncio.Lock(),
-            europepmc_lock=asyncio.Lock(),
-            max_results=1,
-        ))
+    papers = asyncio.run(pubmed.search_pubmed(
+        query="test",
+        pubmed_lock=asyncio.Lock(),
+        europepmc_lock=asyncio.Lock(),
+        max_results=1,
+    ))
 
     assert papers[0]["pmcid"] == ""
-    records = [
-        record for record in caplog.records
-        if "metadata failed for PMID" in record.getMessage()
-    ]
-    assert len(records) == 1
-    assert records[0].exc_info is None
+    assert papers[0]["europepmc_metadata"] is None
 
 
 def test_fulltext_fallback_has_no_warning_when_pmc_succeeds(

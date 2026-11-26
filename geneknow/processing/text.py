@@ -194,6 +194,64 @@ def extract_paragraphs_from_xml(xml_text, tags=("p", "sec", "abstract", "title")
     return paragraphs
 
 
+_LOCAL_METADATA_LINE = re.compile(
+    r"^\s*(?:PMCID|PMID|DOI|Title|Authors?)\s*:", re.IGNORECASE)
+
+
+def _is_metadata_only_block(block: str) -> bool:
+    """Return True when every content line is a known metadata field."""
+    lines = [
+        line.strip() for line in block.splitlines()
+        if line.strip() and not re.match(r"^\s{0,3}#{1,6}\s", line)
+    ]
+    return bool(lines) and all(
+        _LOCAL_METADATA_LINE.match(line) for line in lines)
+
+
+def _clean_local_block(block: str) -> str:
+    """Lightly remove Markdown decoration while keeping caption text."""
+    block = re.sub(r"```.*?```", "", block, flags=re.S)
+    block = re.sub(r"!\[([^\]]*)\]\([^)]+\)", r"\1", block)
+    block = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", block)
+
+    lines = []
+    for line in block.splitlines():
+        line = re.sub(r"^\s{0,3}#{1,6}\s*", "", line)
+        line = re.sub(r"^\s*>\s?", "", line)
+        line = re.sub(r"^\s*(?:[-*+]|\d+\.)\s+", "", line)
+        if line.strip():
+            lines.append(line.strip())
+    return " ".join(lines)
+
+
+def extract_paragraphs_from_text(text: str, upper_limit: int = 500,
+                                 min_words: int = 3):
+    """Split .txt/.md full text into passages on blank lines.
+
+    The format is intentionally non-strict: headings and figure/table captions
+    are ordinary blocks. Short metadata lines are ignored.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return []
+
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    paragraphs = []
+    for block in re.split(r"\n\s*\n", text):
+        if _is_metadata_only_block(block):
+            continue
+        cleaned = _clean_local_block(block)
+        if not cleaned:
+            continue
+        size = count_words(cleaned)
+        if size < min_words:
+            continue
+        if size <= upper_limit:
+            paragraphs.append(cleaned)
+        else:
+            paragraphs.extend(_split_into_chunks(cleaned, upper_limit))
+    return paragraphs
+
+
 def _split_into_sentences(text):
     return [s.strip() for s in re.split(r'(?<=[.!?])\s+', text) if s.strip()]
 

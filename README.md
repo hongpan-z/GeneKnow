@@ -127,6 +127,8 @@ geneknow discover \
 | `--sort-cited` | After fetching `search-limit` number of most relevant papers, `geneknow` reviews the most relevant `max-papers` by default. By setting this flag, `geneknow` will first sort results by citation count, thus the most cited papers among the `search-limit` number of most relevant papers are reviewed. |
 | `--auto-alias` | Enable automatic gene alias matching via NCBI Gene. |
 | `--max-aliases` | Max number of gene aliases accepted per gene, including the official NCBI symbol. Default: `2`. |
+| `--prerun` | Run search and retrieval only (no LLM work) and write `prerun_report.csv`. |
+| `--local-fulltext-dir` | Folder of manually downloaded `.xml`, `.txt`, or `.md` full texts, matched by PMCID. |
 | `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
 
 ---
@@ -166,7 +168,46 @@ geneknow inspect \
 | `--pmcid` | PubMed Central ID of the target paper. |
 | `--auto-alias` | Enable automatic gene alias matching via NCBI Gene. |
 | `--max-aliases` | Max number of gene aliases accepted per gene, including the official NCBI symbol. Default: `2`. |
+| `--prerun` | Run retrieval only (no LLM work) and write `prerun_report.csv`. |
+| `--local-fulltext-dir` | Folder of manually downloaded `.xml`, `.txt`, or `.md` full texts, matched by PMCID. |
 | `-N, --suffix-not-allowed` | Disable suffix matching on context terms (e.g., plurals). Only exact context terms will be used. This does not affect gene-name suffix handling. |
+
+---
+
+
+
+## Prerun and local full text
+
+`--prerun` performs search and retrieval without any LLM work. It does not
+require `OPENAI_API_KEY` and writes `<outdir>/<name>/prerun_report.csv`.
+Discover prerun logs each search result and retrieval outcome. Inspect prerun
+logs the target paper and per-gene passage retrieval. API-downloaded XML files
+are saved as `PMC<digits>.xml` to `--local-fulltext-dir` when provided,
+otherwise to `<outdir>/<name>/fulltext/`. Existing files are never overwritten.
+The `prerun_report.csv` `SavedXML` column records the saved path.
+
+Manually downloaded full texts can be placed in a folder and passed with
+`--local-fulltext-dir`. When that folder is provided, GeneKnow checks it first
+and then falls back to Europe PMC and PMC Open Access. Supported names:
+
+```text
+PMC1234567.xml
+PMC1234567.1.xml
+PMC1234567.txt
+PMC1234567.md
+```
+
+Prefixes and extensions are case-insensitive and folders are scanned
+recursively. If several files exist for one PMCID, `.xml` is preferred over
+`.md`, then `.txt`; the highest version suffix wins otherwise.
+
+A non-strict template for local `.txt` or `.md` files is available at
+[`docs/local_fulltext_template.md`](docs/local_fulltext_template.md). Metadata-
+only blocks such as `PMCID:`, `PMID:`, and `Title:` lines are ignored during
+passage extraction. Include figure and table captions as ordinary text blocks
+when they contain relevant evidence. Images and image links are not needed.
+PMC XML figure markup is excluded from passage extraction, as in previous
+versions.
 
 ---
 
@@ -180,6 +221,8 @@ Results are saved under `outdir/name/`:
   position of the gene in the input list
 - `GeneKnow_report.html` — HTML report (discover mode)
 - `geneknow.log` — Detailed run log (`DEBUG` and above, including tracebacks)
+- `prerun_report.csv` — Search/retrieval status when `--prerun` is used
+- `fulltext/` — XML files saved by prerun when no local-fulltext folder is set
 - `token_usage.csv` — LLM token usage per gene
 - `synopses/` — Gene-level synthesized synopses (discover mode)
 - `article_summaries/` — Per-paper summaries (discover mode)

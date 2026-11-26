@@ -12,6 +12,7 @@ from geneknow.api.europepmc import search_europepmc
 from geneknow.api.scopus import search_scopus
 from geneknow.pipeline.discovery import async_discover
 from geneknow.pipeline.inspection import async_inspect
+from geneknow.pipeline.prerun import async_prerun_discover, async_prerun_inspect
 
 
 # Global locks
@@ -45,7 +46,10 @@ def run_discover_mode(args: argparse.Namespace):
         "scopus": search_scopus,
     }
 
-    asyncio.run(async_discover(args, locks_dict, search_dispatch))
+    if getattr(args, "prerun", False):
+        asyncio.run(async_prerun_discover(args, locks_dict, search_dispatch))
+    else:
+        asyncio.run(async_discover(args, locks_dict, search_dispatch))
 
 
 def run_inspect_mode(args: argparse.Namespace):
@@ -59,7 +63,10 @@ def run_inspect_mode(args: argparse.Namespace):
         'tracker_lock': tracker_lock,
         'error_genes_lock': error_genes_lock
     }
-    asyncio.run(async_inspect(args, locks_dict))
+    if getattr(args, "prerun", False):
+        asyncio.run(async_prerun_inspect(args, locks_dict))
+    else:
+        asyncio.run(async_inspect(args, locks_dict))
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -160,6 +167,17 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Max papers to fetch from the search engine per gene. Default: {CONFIG.MAX_SEARCH_RESULTS}."
     )
     p_discover.add_argument(
+        "--prerun",
+        action="store_true",
+        help='Run search and retrieval only (no LLM work) and write prerun_report.csv.'
+    )
+    p_discover.add_argument(
+        "--local-fulltext-dir",
+        type=Path,
+        default=None,
+        help='Folder of manually downloaded .xml/.txt/.md full texts, matched by PMCID.'
+    )
+    p_discover.add_argument(
         "--auto-alias",
         action="store_true",
         dest="auto_alias",
@@ -233,6 +251,17 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=CONFIG.DEFAULT_MAX_PASSAGES,
         help='Max evidence passages to review per paper. Default: 3.'
+    )
+    p_inspect.add_argument(
+        "--prerun",
+        action="store_true",
+        help='Run retrieval only (no LLM work) and write prerun_report.csv.'
+    )
+    p_inspect.add_argument(
+        "--local-fulltext-dir",
+        type=Path,
+        default=None,
+        help='Folder of manually downloaded .xml/.txt/.md full texts, matched by PMCID.'
     )
     p_inspect.add_argument(
         "--auto-alias",

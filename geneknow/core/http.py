@@ -59,7 +59,7 @@ async def get_with_retries(
 ) -> requests.Response:
     async def request():
         async with lock:
-            return requests.get(url, **kwargs)
+            return await asyncio.to_thread(requests.get, url, **kwargs)
 
     return await _run_with_retries(request, delays=delays, label=label)
 
@@ -74,6 +74,6 @@ async def head_with_retries(
 ) -> requests.Response:
     async def request():
         async with lock:
-            return requests.head(url, **kwargs)
+            return await asyncio.to_thread(requests.head, url, **kwargs)
 
     return await _run_with_retries(request, delays=delays, label=label)

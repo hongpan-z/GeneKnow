@@ -13,11 +13,14 @@ from geneknow.core.logging import (
 from geneknow.llm.tracker import GPTUsageTracker
 from geneknow.llm.prompts import summarize_passage, summarize_article, verify_article_summary
 from geneknow.api.europepmc import format_apa_from_europepmc
-from geneknow.processing.retrieval import get_evidence_passages, download_paper_xml
+from geneknow.processing.retrieval import (
+    download_paper_xml, get_evidence_passages_from_source,
+    prepare_local_fulltext_index,
+)
 from geneknow.utils.helpers import (
-    validate_project_name, initialize_output_files, resolve_gene_source,
-    get_target_paper, write_report_entry, write_usage_entry, early_cancel,
-    prepare_gene_context, write_text_utf8
+    TargetPaperError, validate_project_name, initialize_output_files,
+    resolve_gene_source, get_target_paper, write_report_entry,
+    write_usage_entry, early_cancel, prepare_gene_context, write_text_utf8
 )
 
 logger = get_logger(__name__)
@@ -49,6 +52,13 @@ async def async_inspect(args, locks_dict):
     # Create project subdirectory
     project_dir = args.outdir / args.name
     configure_logging(project_dir / CONFIG.LOG_FILENAME)
+
+    try:
+        local_index = prepare_local_fulltext_index(
+            getattr(args, "local_fulltext_dir", None))
+    except OSError as exc:
+        logger.error("%s", exc)
+        return 1
 
     ct_all_names = args.context
 
@@ -86,18 +96,21 @@ async def async_inspect(args, locks_dict):
 
     # first-step retrieval: retrieve target paper
     # test PMID: 41271638 PMCID: PMC12639169
-    paper_metadata = await get_target_paper(args, europepmc_lock)
+    try:
+        paper_metadata = await get_target_paper(args, europepmc_lock)
+    except TargetPaperError as exc:
+        logger.error("%s", exc)
+        return 1
     target_pmid = paper_metadata[0]["pmid"]
     target_pmcid = paper_metadata[0]["pmcid"]
     logger.info(
         "target: PMID %s PMCID %s", target_pmid, target_pmcid)
 
     # read full text
-    full_text_return = await download_paper_xml(target_pmcid, pmc_lock, europepmc_lock)
+    full_text_return = await download_paper_xml(
+        target_pmcid, pmc_lock, europepmc_lock, local_index=local_index)
     if full_text_return["note"] != "":
         return 1
-
-    xml_text = full_text_return["xml_text"]
 
     # build citation
     try:
@@ -123,8 +136,8 @@ async def async_inspect(args, locks_dict):
         g_secondary_names = gene_context["secondary_names"]
         prompt_paramters = gene_context["prompt_parameters"]
 
-        passage_df = get_evidence_passages(
-            xml_full_text=xml_text,
+        passage_df = get_evidence_passages_from_source(
+            full_text_return,
             gene_names=[g_primary_name] + g_secondary_names,
             celltype_names=ct_all_names,
             top_n_keep=args.max_passages,

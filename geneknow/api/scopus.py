@@ -2,7 +2,7 @@ import os
 import asyncio
 import requests
 
-from geneknow.api.europepmc import get_metadata_from_europepmc
+from geneknow.api.europepmc import get_metadata_for_pmids
 from geneknow.core.http import SEARCH_RETRY_DELAYS, get_with_retries
 from geneknow.core.logging import get_logger
 
@@ -31,8 +31,9 @@ async def get_citation_count(pmid, scopus_lock):
 
     try:
         async with scopus_lock:
-            resp = requests.get(url, headers=headers,
-                                params=params, timeout=(10, 15))
+            resp = await asyncio.to_thread(
+                requests.get, url,
+                headers=headers, params=params, timeout=(10, 15))
             await asyncio.sleep(0.1)
 
         resp.raise_for_status()
@@ -118,25 +119,19 @@ async def search_scopus(query, scopus_lock, europepmc_lock, max_results=50, **kw
         logger.exception("search: Scopus request failed")
         raise
 
-    # Resolve PMCID for each PMID via Europe PMC
+    # Resolve PMID metadata through batched Europe PMC lookups.
+    try:
+        metadata_map = await get_metadata_for_pmids(
+            europepmc_lock, [entry["pmid"] for entry in all_entries])
+    except Exception:
+        logger.exception("search: batch metadata lookup failed")
+        metadata_map = {}
+
     metadata = []
     for entry in all_entries:
-        try:
-            full_metadata = await get_metadata_from_europepmc(
-                europepmc_lock=europepmc_lock, pmid=entry["pmid"]
-            )
-        except requests.exceptions.RequestException as exc:
-            logger.warning(
-                "search: PMCID lookup failed for PMID %s: %s",
-                entry["pmid"], exc)
-            full_metadata = ""
-        except Exception:
-            logger.exception(
-                "search: PMCID lookup failed for PMID %s", entry["pmid"])
-            full_metadata = ""
-
+        full_metadata = metadata_map.get(entry["pmid"], [])
         pmcid = ""
-        if full_metadata and len(full_metadata) > 0:
+        if full_metadata:
             pmcid = full_metadata[0].get("pmcid", "") or ""
 
         metadata.append({
@@ -144,8 +139,7 @@ async def search_scopus(query, scopus_lock, europepmc_lock, max_results=50, **kw
             "pmcid": pmcid,
             "title": entry["title"],
             "num_citations": entry["num_citations"],
-            "europepmc_metadata": full_metadata
-            if isinstance(full_metadata, list) and full_metadata else None,
+            "europepmc_metadata": full_metadata or None,
         })
 
     sort = kwargs.get("sort", "relevance")

@@ -13,6 +13,8 @@ logger = get_logger(__name__)
 # Retry delays (seconds) for transient Europe PMC metadata failures.
 # Two retries means at most three attempts total.
 EUROPEPMC_RETRY_DELAYS = (5, 10)
+EUROPEPMC_SEARCH_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+METADATA_BATCH_SIZE = 50
 
 
 # Comprehensive surname prefix list for APA formatting
@@ -256,6 +258,62 @@ async def download_europepmc_xml(pmcid, europepmc_lock):
         return {"xml_text": f"No full text available for {pmcid}.", "note": f"No full text available for {pmcid}.\n"}
 
 
+async def get_metadata_for_pmids(
+        europepmc_lock, pmids: list[str],
+        batch_size: int = METADATA_BATCH_SIZE) -> dict[str, list]:
+    """Fetch metadata for many PMIDs with batched Europe PMC queries."""
+    unique_pmids = list(dict.fromkeys(pmid for pmid in pmids if pmid))
+    metadata_map = {pmid: [] for pmid in unique_pmids}
+
+    for start in range(0, len(unique_pmids), batch_size):
+        batch = unique_pmids[start:start + batch_size]
+        query = " OR ".join(f"EXT_ID:{pmid}" for pmid in batch)
+        params = {
+            "query": f"({query}) AND SRC:MED",
+            "format": "json",
+            "pageSize": len(batch),
+        }
+        try:
+            response = await get_with_retries(
+                EUROPEPMC_SEARCH_URL,
+                lock=europepmc_lock,
+                delays=SEARCH_RETRY_DELAYS,
+                label=f"Europe PMC metadata batch ({len(batch)})",
+                params=params,
+                timeout=(5, 10),
+            )
+            await asyncio.sleep(0.1)
+            response.raise_for_status()
+            results = response.json().get("resultList", {}).get("result", [])
+        except Exception as exc:
+            logger.warning(
+                "metadata: batch lookup failed for %d PMIDs: %s; "
+                "using per-PMID fallback", len(batch), exc)
+            for pmid in batch:
+                try:
+                    metadata_map[pmid] = await get_metadata_from_europepmc(
+                        europepmc_lock, pmid=pmid)
+                except Exception as fallback_exc:
+                    logger.warning(
+                        "metadata: fallback lookup failed for PMID %s: %s",
+                        pmid, fallback_exc)
+                    metadata_map[pmid] = []
+            continue
+
+        for doc in results:
+            pmid = str(doc.get("pmid") or doc.get("id") or "")
+            if pmid in metadata_map:
+                metadata_map[pmid] = [doc]
+
+        missing = [pmid for pmid in batch if not metadata_map[pmid]]
+        if missing:
+            logger.debug(
+                "metadata: batch returned no record for %d PMIDs",
+                len(missing))
+
+    return metadata_map
+
+
 async def get_metadata_from_europepmc(europepmc_lock, pmid: str = None, pmcid: str = None):
     """
     Retrieve article metadata from Europe PMC using pmid or pmcid.
@@ -271,7 +329,8 @@ async def get_metadata_from_europepmc(europepmc_lock, pmid: str = None, pmcid: s
     for attempt in range(len(EUROPEPMC_RETRY_DELAYS) + 1):
         try:
             async with europepmc_lock:
-                r = requests.get(url, timeout=(5, 10))
+                r = await asyncio.to_thread(
+                    requests.get, url, timeout=(5, 10))
                 await asyncio.sleep(0.1)
         except (requests.exceptions.Timeout,
                 requests.exceptions.ConnectionError):

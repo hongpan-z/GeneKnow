@@ -8,6 +8,7 @@ to identify relevant passages containing both gene and context mentions.
 import io
 import re
 from contextlib import redirect_stdout
+from pathlib import Path
 from typing import List, Tuple, Optional
 
 # bm25s prints a Windows compatibility notice at import time.
@@ -18,8 +19,10 @@ import Stemmer
 import numpy as np
 import pandas as pd
 
-from geneknow.core.logging import get_logger
-from geneknow.processing.text import extract_paragraphs_from_xml
+from geneknow.core.logging import get_logger, log_exception
+from geneknow.processing.text import (
+    extract_paragraphs_from_text, extract_paragraphs_from_xml,
+)
 from geneknow.api.pmc import download_pmc_xml
 from geneknow.api.europepmc import download_europepmc_xml
 
@@ -257,61 +260,14 @@ def get_joint_scores(
     return joint_scores
 
 
-def get_evidence_passages(
-    xml_full_text: str,
+def _rank_paragraphs(
+    corpus: List[str],
     gene_names: List[str],
     celltype_names: List[str],
     top_n_keep: int,
-    celltype_suffix_allowed: bool = True
-) -> Optional[pd.DataFrame]:
-    """
-    Extract top-N evidence passages from XML text containing both gene and context.
-
-    This is the main entry point for passage retrieval. It:
-    1. Extracts paragraphs from XML full text
-    2. Calculates joint BM25 scores for gene + context co-occurrence
-    3. Returns the top-N most relevant passages with positive scores
-
-    Args:
-        xml_full_text: Full article text in XML format (e.g., from Europe PMC).
-        gene_names: List of gene name variations to search for.
-        celltype_names: List of context name variations to search for.
-        top_n_keep: Maximum number of passages to return (will return fewer if
-            fewer passages have positive scores).
-        celltype_suffix_allowed: Whether to allow suffixes after context names.
-
-    Returns:
-        DataFrame with columns ["text", "jr_score"] containing the top passages,
-        sorted by score in descending order. Returns None if no passages could be
-        extracted from the XML. Returns empty DataFrame if no passages have
-        positive relevance scores.
-
-    Raises:
-        ValueError: If top_n_keep is not a positive integer.
-
-    Example:
-        >>> passages = get_evidence_passages(
-        ...     xml_text="<article><p>FOXP3 regulates Treg function...</p></article>",
-        ...     gene_names=["FOXP3", "FOXP-3"],
-        ...     celltype_names=["Treg", "regulatory T cell"],
-        ...     top_n_keep=3
-        ... )
-        >>> print(passages.iloc[0]["text"])
-        FOXP3 regulates Treg function...
-    """
-    # Validate top_n_keep
-    if not isinstance(top_n_keep, int) or top_n_keep <= 0:
-        raise ValueError(
-            f"top_n_keep must be a positive integer, got {top_n_keep}")
-
-    # Extract passages from XML
-    corpus = extract_paragraphs_from_xml(xml_full_text, upper_limit=500)
-
-    # Reject if only abstract (1 paragraph) - not full text
-    if len(corpus) < 2:
-        return None
-
-    # Calculate joint relevance scores
+    celltype_suffix_allowed: bool,
+) -> pd.DataFrame:
+    """Score and rank extracted paragraphs with BM25."""
     joint_scores = get_joint_scores(
         corpus,
         gene_names=list(gene_names),
@@ -319,79 +275,262 @@ def get_evidence_passages(
         celltype_suffix_allowed=celltype_suffix_allowed
     )
 
-    # Create DataFrame with scores
     passage_df = pd.DataFrame({
         "text": corpus,
         "jr_score": joint_scores
     })
-
-    # Sort by score (highest first)
     passage_df = passage_df.sort_values(by="jr_score", ascending=False)
     passage_df = passage_df.reset_index(drop=True)
-
-    # Filter to only passages with positive scores
     passage_df_filtered = passage_df[passage_df["jr_score"] > 0]
 
     if passage_df_filtered.shape[0] == 0:
-        # No relevant passages found
         return passage_df_filtered
 
-    # Return top N passages (or all if fewer than N have positive scores)
     n_passages_to_review = min(passage_df_filtered.shape[0], top_n_keep)
-    passage_df_filtered = passage_df_filtered.iloc[0:n_passages_to_review].copy(
-    )
-
-    return passage_df_filtered
+    return passage_df_filtered.iloc[0:n_passages_to_review].copy()
 
 
-async def download_paper_xml(pmcid: str, pmc_lock, europepmc_lock) -> dict:
-    """
-    Download full-text XML for a paper using PMCID.
+def get_evidence_passages(
+    xml_full_text: str,
+    gene_names: List[str],
+    celltype_names: List[str],
+    top_n_keep: int,
+    celltype_suffix_allowed: bool = True
+) -> Optional[pd.DataFrame]:
+    """Extract and rank evidence passages from PMC-style XML."""
+    if not isinstance(top_n_keep, int) or top_n_keep <= 0:
+        raise ValueError(
+            f"top_n_keep must be a positive integer, got {top_n_keep}")
 
-    Strategy:
-        1. Try Europe PMC first.
-        2. If Europe PMC fails, fallback to PMC Open Access.
+    corpus = extract_paragraphs_from_xml(xml_full_text, upper_limit=500)
+    # XML with only one paragraph is treated as abstract-only.
+    if len(corpus) < 2:
+        return None
 
-    Args:
-        pmcid: PubMed Central ID (e.g., "PMC12345678").
-        pmc_lock: Async lock for PMC API calls.
-        europepmc_lock: Async lock for Europe PMC API calls.
+    return _rank_paragraphs(
+        corpus, gene_names, celltype_names, top_n_keep,
+        celltype_suffix_allowed)
 
-    Returns:
-        Dict with keys:
-            - "xml_text": The XML content or error message.
-            - "note": Empty string on success, error message on failure.
-    """
+
+def get_evidence_passages_from_text(
+    local_text: str,
+    gene_names: List[str],
+    celltype_names: List[str],
+    top_n_keep: int,
+    celltype_suffix_allowed: bool = True
+) -> Optional[pd.DataFrame]:
+    """Extract and rank evidence passages from local .txt/.md text."""
+    if not isinstance(top_n_keep, int) or top_n_keep <= 0:
+        raise ValueError(
+            f"top_n_keep must be a positive integer, got {top_n_keep}")
+
+    corpus = extract_paragraphs_from_text(local_text, upper_limit=500)
+    if not corpus:
+        return None
+
+    return _rank_paragraphs(
+        corpus, gene_names, celltype_names, top_n_keep,
+        celltype_suffix_allowed)
+
+
+def get_evidence_passages_from_source(
+    full_text: dict,
+    gene_names: List[str],
+    celltype_names: List[str],
+    top_n_keep: int,
+    celltype_suffix_allowed: bool = True
+) -> Optional[pd.DataFrame]:
+    """Choose the XML or plain-text extractor based on the source format."""
+    if full_text.get("source_format") == "xml":
+        return get_evidence_passages(
+            full_text.get("xml_text", ""), gene_names, celltype_names,
+            top_n_keep, celltype_suffix_allowed)
+    return get_evidence_passages_from_text(
+        full_text.get("xml_text", ""), gene_names, celltype_names,
+        top_n_keep, celltype_suffix_allowed)
+
+
+LOCAL_FULLTEXT_PATTERN = re.compile(
+    r"^(PMC\d+)(?:[._-]v?(\d+))?\.(xml|txt|md)$", re.IGNORECASE)
+LOCAL_FORMAT_PRIORITY = {"xml": 3, "md": 2, "txt": 1}
+
+
+def build_local_fulltext_index(local_dir: Path) -> dict[str, Path]:
+    """Index local .xml/.txt/.md files by PMCID, preferring richer formats."""
+    candidates: dict[str, tuple[tuple, Path]] = {}
+    for path in Path(local_dir).rglob("*"):
+        if not path.is_file():
+            continue
+        match = LOCAL_FULLTEXT_PATTERN.match(path.name)
+        if not match:
+            continue
+        pmcid = match.group(1).upper()
+        version = int(match.group(2) or 0)
+        fmt = match.group(3).lower()
+        try:
+            mtime = path.stat().st_mtime
+        except OSError:
+            continue
+        rank = (LOCAL_FORMAT_PRIORITY[fmt], version, mtime)
+        if pmcid not in candidates or rank > candidates[pmcid][0]:
+            candidates[pmcid] = (rank, path)
+    return {pmcid: item[1] for pmcid, item in candidates.items()}
+
+
+def prepare_local_fulltext_index(local_dir) -> dict[str, Path] | None:
+    """Validate and build the local full-text index for a run."""
+    if local_dir is None:
+        return None
+    path = Path(local_dir)
+    if not path.is_dir():
+        raise FileNotFoundError(
+            f"Local full-text directory does not exist: {path}")
+    index = build_local_fulltext_index(path)
+    logger.info(
+        "retrieve: indexed %d local full-text files from %s",
+        len(index), path)
+    if not index:
+        logger.warning("retrieve: local full-text folder is empty: %s", path)
+    return index
+
+
+def load_local_fulltext(pmcid: str, local_index: dict[str, Path]) -> dict:
+    """Read a local full text when its PMCID is present in the index."""
+    path = local_index.get(pmcid.upper())
+    if path is None:
+        return {"note": "not found in local folder", "source_format": ""}
+
+    source_format = path.suffix.lower().lstrip(".")
+    try:
+        content = path.read_text(encoding="utf-8-sig", errors="replace")
+    except OSError as exc:
+        return {
+            "note": f"local file read failed ({path.name}): {exc}",
+            "source_format": source_format,
+        }
+    if not content.strip():
+        return {
+            "note": f"local file is empty ({path.name})",
+            "source_format": source_format,
+        }
+    return {
+        "xml_text": content,
+        "note": "",
+        "source_format": source_format,
+    }
+
+
+def _format_attempts(attempts: list) -> str:
+    """Join non-empty failure reasons from full-text attempts."""
+    return "; ".join(
+        f"{item['source']}: {item['note']}"
+        for item in attempts if item.get("note"))
+
+
+def _save_fulltext(pmcid: str, xml_text: str, save_dir) -> str:
+    """Save raw API XML when prerun asks for a persistent copy."""
+    if save_dir is None:
+        return ""
+    path = Path(save_dir) / f"{pmcid}.xml"
+    if path.exists():
+        logger.debug("retrieve: keeping existing XML for %s at %s", pmcid, path)
+        return str(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(xml_text, encoding="utf-8")
+    except OSError as exc:
+        logger.warning("retrieve: failed to save XML for %s: %s", pmcid, exc)
+        return ""
+    logger.info("retrieve: saved XML for %s to %s", pmcid, path)
+    return str(path)
+
+
+async def download_paper_xml(pmcid: str, pmc_lock, europepmc_lock,
+                             *, local_index=None, save_dir=None) -> dict:
+    """Load full text from the local folder first, then Europe PMC and PMC."""
+    attempts = []
+
+    if local_index is not None:
+        local_result = load_local_fulltext(pmcid, local_index)
+        attempts.append({"source": "local", "note": local_result["note"]})
+        if local_result["note"] == "":
+            logger.info(
+                "retrieve: local full text used for %s (%s)",
+                pmcid, local_result["source_format"])
+            return {
+                "xml_text": local_result["xml_text"],
+                "note": "",
+                "source": "local",
+                "source_format": local_result["source_format"],
+                "saved_path": "",
+                "attempts": attempts,
+            }
+        logger.debug(
+            "retrieve: local full text unavailable for %s: %s",
+            pmcid, local_result["note"])
+
     europepmc_result = await download_europepmc_xml(pmcid, europepmc_lock)
+    attempts.append({
+        "source": "europepmc",
+        "note": europepmc_result["note"].strip(),
+    })
     if europepmc_result["note"] == "":
-        return europepmc_result
+        return {
+            "xml_text": europepmc_result["xml_text"],
+            "note": "",
+            "source": "europepmc",
+            "source_format": "xml",
+            "saved_path": _save_fulltext(
+                pmcid, europepmc_result["xml_text"], save_dir),
+            "attempts": attempts,
+        }
 
     logger.debug(
         "retrieve: Europe PMC full text unavailable for %s: %s",
         pmcid, europepmc_result["note"].strip())
 
     pmc_result = await download_pmc_xml(pmcid, pmc_lock)
+    attempts.append({"source": "pmc", "note": pmc_result["note"].strip()})
     if pmc_result["note"] == "":
         logger.debug("retrieve: PMC full text fallback succeeded for %s", pmcid)
-        return pmc_result
+        return {
+            "xml_text": pmc_result["xml_text"],
+            "note": "",
+            "source": "pmc",
+            "source_format": "xml",
+            "saved_path": _save_fulltext(
+                pmcid, pmc_result["xml_text"], save_dir),
+            "attempts": attempts,
+        }
 
     logger.debug(
         "retrieve: PMC full text failure for %s: %s",
         pmcid, pmc_result["note"].strip())
+
+    suffix = ("local, Europe PMC, and PMC failed"
+              if local_index is not None else "Europe PMC + PMC failed")
     logger.warning(
-        "retrieve: full text unavailable for %s (Europe PMC + PMC failed)",
-        pmcid)
-    return pmc_result
+        "retrieve: full text unavailable for %s (%s)", pmcid, suffix)
+    return {
+        "xml_text": pmc_result["xml_text"],
+        "note": pmc_result["note"],
+        "source": "",
+        "source_format": "",
+        "saved_path": "",
+        "attempts": attempts,
+    }
 
 
-async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_passages: int, g_names: list, ct_names: list, pmc_lock, europepmc_lock, celltype_suffix_allowed=True):
-    """
-    For each paper in the a paper list, retrieve {max_passages} number of evidence passages.
-    """
-    # second-step retrive: retrieve evidence passages
+async def retrieve_passages_from_papers(
+        paper_list: list, max_papers: int, max_passages: int, g_names: list,
+        ct_names: list, pmc_lock, europepmc_lock,
+        celltype_suffix_allowed=True, local_index=None,
+        attempt_log=None, save_dir=None):
+    """Retrieve evidence passages for up to max_papers papers."""
     n_paper_reviewed = 0
     papers_to_review = []
     passage_df_list = []
+    attempts = attempt_log if attempt_log is not None else []
 
     for paper in paper_list:
         if n_paper_reviewed >= max_papers:
@@ -399,36 +538,75 @@ async def retrieve_passages_from_papers(paper_list: list, max_papers: int, max_p
                 "retrieve: already retrieved %d full text papers", max_papers)
             break
 
-        full_text_return = await download_paper_xml(paper['pmcid'], pmc_lock, europepmc_lock)
-        if full_text_return["note"] != "":
+        attempt = {"pmid": paper["pmid"], "pmcid": paper["pmcid"],
+                   "source": "", "note": "", "passages": 0,
+                   "saved_path": ""}
+        full_text = await download_paper_xml(
+            paper["pmcid"], pmc_lock, europepmc_lock,
+            local_index=local_index, save_dir=save_dir)
+        if full_text["note"] != "":
+            attempt.update({
+                "status": "full_text_failed",
+                "note": _format_attempts(full_text.get("attempts", [])),
+            })
+            attempts.append(attempt)
             continue
 
-        xml_text = full_text_return["xml_text"]
+        try:
+            passage_df = get_evidence_passages_from_source(
+                full_text,
+                gene_names=g_names,
+                celltype_names=ct_names,
+                top_n_keep=max_passages,
+                celltype_suffix_allowed=celltype_suffix_allowed
+            )
+        except Exception as exc:
+            log_exception(
+                logger,
+                f"retrieve: extraction failed for PMID {paper['pmid']}", exc)
+            attempt.update({
+                "status": "extraction_failed",
+                "source": full_text.get("source", ""),
+                "note": str(exc),
+                "saved_path": full_text.get("saved_path", ""),
+            })
+            attempts.append(attempt)
+            continue
 
-        # try to retrive evidence
-        passage_df = get_evidence_passages(
-            xml_full_text=xml_text,
-            gene_names=g_names,
-            celltype_names=ct_names,
-            top_n_keep=max_passages,
-            celltype_suffix_allowed=celltype_suffix_allowed
-        )
-
-        # None return indicates that no paragraph can be extracted (not full text)
-        if passage_df is not None:
-            n_paper_reviewed += 1
-            # Assign sequential internal ID for citation reference
-            paper["id"] = n_paper_reviewed
-            papers_to_review.append(paper)
-            passage_df_list.append(passage_df)
-            logger.info(
-                "retrieve: paper %d PMID %s ready",
-                n_paper_reviewed, paper["pmid"])
-        else:
+        if passage_df is None:
+            attempt.update({
+                "status": "no_paragraphs",
+                "source": full_text.get("source", ""),
+                "saved_path": full_text.get("saved_path", ""),
+            })
+            attempts.append(attempt)
             logger.warning(
-                "retrieve: no relevant evidence in PMID %s", paper["pmid"])
+                "retrieve: no paragraphs extracted from PMID %s",
+                paper["pmid"])
+            continue
 
-    return ({"papers_to_review": papers_to_review, "passage_df_list": passage_df_list})
+        attempt.update({
+            "status": "ok" if len(passage_df) else "no_relevant_passages",
+            "source": full_text.get("source", ""),
+            "passages": len(passage_df),
+            "saved_path": full_text.get("saved_path", ""),
+        })
+        attempts.append(attempt)
+
+        n_paper_reviewed += 1
+        # Assign sequential internal ID for citation reference.
+        paper["id"] = n_paper_reviewed
+        papers_to_review.append(paper)
+        passage_df_list.append(passage_df)
+        logger.info(
+            "retrieve: paper %d PMID %s ready",
+            n_paper_reviewed, paper["pmid"])
+
+    return {
+        "papers_to_review": papers_to_review,
+        "passage_df_list": passage_df_list,
+        "attempts": attempts,
+    }
 
 
 if __name__ == "__main__":
