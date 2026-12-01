@@ -121,7 +121,8 @@ async def async_discover(args, locks_dict, search_dispatch):
     # at most N LLM calls will be executed at the same time
     openai_semaphore = asyncio.Semaphore(CONFIG.OPENAI_SEMAPHORE_LIMIT)
 
-    async def per_gene_discover(qid, g_primary_name, args, client, semaphore, error_genes, citations_map):
+    async def per_gene_discover(qid, gene_spec, args, client, semaphore, error_genes, citations_map):
+        g_primary_name = gene_spec.primary
         set_query_id(qid)
         register_query(qid, g_primary_name)
         logger.info("%s", g_primary_name)
@@ -137,7 +138,8 @@ async def async_discover(args, locks_dict, search_dispatch):
         # Prepare gene context (aliases and prompt parameters)
         gene_context = await prepare_gene_context(
             g_primary_name, args.species, args.auto_alias,
-            ct_all_names, ncbi_lock, client, args.max_aliases
+            ct_all_names, ncbi_lock, client, args.max_aliases,
+            extra_aliases=gene_spec.aliases
         )
         g_secondary_names = gene_context["secondary_names"]
         prompt_paramters = gene_context["prompt_parameters"]
@@ -393,17 +395,17 @@ async def async_discover(args, locks_dict, search_dispatch):
     # Initialize citation counts map for HTML reports
     citations_map = {}
 
-    results = await asyncio.gather(*(per_gene_discover(qid, g, args, client_async, openai_semaphore, error_genes, citations_map) for qid, g in enumerate(g_list, start=1)), return_exceptions=True)
+    results = await asyncio.gather(*(per_gene_discover(qid, spec, args, client_async, openai_semaphore, error_genes, citations_map) for qid, spec in enumerate(g_list, start=1)), return_exceptions=True)
 
     # Collect all report_dicts and attribute failures to their query ids.
     all_report_dicts = []
-    for (qid, gene), result in zip(enumerate(g_list, start=1), results):
+    for (qid, spec), result in zip(enumerate(g_list, start=1), results):
         if isinstance(result, dict):
             all_report_dicts.append(result)
         elif isinstance(result, Exception):
             set_query_id(qid)
             log_exception(
-                logger, f"gene processing failed: {gene}", result)
+                logger, f"gene processing failed: {spec.primary}", result)
     set_query_id(0)
 
     # Generate HTML report after all genes are processed

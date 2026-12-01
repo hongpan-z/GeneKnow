@@ -95,11 +95,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_discover.add_argument(
         "-g", "--genes",
         nargs="+",          # one or more values
-        help="Space-separated gene symbols (e.g., -g FOXA1 HOXB13). Overrides -G if both are provided."
+        help="Space-separated gene specs. Each spec is a primary symbol with optional aliases: GENE, GENE:ALIAS1:ALIAS2 (recommended), or a quoted \"GENE,ALIAS1,ALIAS2\" / \"(GENE, ALIAS1, ALIAS2)\" group. Mixtures are allowed (e.g., -g SOX9 PAX3-FOXO1:P3F MYC:MYCN). Overrides -G if both are provided."
     )
     p_discover.add_argument(
         "-G", "--genes-file", type=Path,
-        help="Path to a file with one gene symbol per line. Ignored if -g/--genes is provided."
+        help="Path to a file with one gene spec per line (same GENE[:ALIAS...] grammar as -g). Ignored if -g/--genes is provided."
     )
     p_discover.add_argument(
         "-c", "--context",
@@ -211,11 +211,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_inspect.add_argument(
         "-g", "--genes",
         nargs="+",          # one or more values
-        help="Space-separated gene symbols (e.g., -g FOXA1 HOXB13). Overrides -G if both are provided."
+        help="Space-separated gene specs. Each spec is a primary symbol with optional aliases: GENE, GENE:ALIAS1:ALIAS2 (recommended), or a quoted \"GENE,ALIAS1,ALIAS2\" / \"(GENE, ALIAS1, ALIAS2)\" group. Mixtures are allowed (e.g., -g SOX9 PAX3-FOXO1:P3F MYC:MYCN). Overrides -G if both are provided."
     )
     p_inspect.add_argument(
         "-G", "--genes-file", type=Path,
-        help="Path to a file with one gene symbol per line. Ignored if -g/--genes is provided."
+        help="Path to a file with one gene spec per line (same GENE[:ALIAS...] grammar as -g). Ignored if -g/--genes is provided."
     )
     p_inspect.add_argument(
         "-c", "--context",

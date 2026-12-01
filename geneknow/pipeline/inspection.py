@@ -125,7 +125,8 @@ async def async_inspect(args, locks_dict):
         logger.exception("target: citation formatting failed")
         citation = f"PMID: {target_pmid}"
 
-    async def per_gene_inspect(qid, g_primary_name, args, client, semaphore, error_genes):
+    async def per_gene_inspect(qid, gene_spec, args, client, semaphore, error_genes):
+        g_primary_name = gene_spec.primary
         set_query_id(qid)
         register_query(qid, g_primary_name)
         logger.info("%s", g_primary_name)
@@ -137,7 +138,8 @@ async def async_inspect(args, locks_dict):
         # Prepare gene context (aliases and prompt parameters)
         gene_context = await prepare_gene_context(
             g_primary_name, args.species, args.auto_alias,
-            ct_all_names, ncbi_lock, client, args.max_aliases
+            ct_all_names, ncbi_lock, client, args.max_aliases,
+            extra_aliases=gene_spec.aliases
         )
         g_secondary_names = gene_context["secondary_names"]
         prompt_paramters = gene_context["prompt_parameters"]
@@ -245,12 +247,12 @@ async def async_inspect(args, locks_dict):
 
         return None
 
-    results = await asyncio.gather(*(per_gene_inspect(qid, g, args, client_async, openai_semaphore, error_genes) for qid, g in enumerate(g_list, start=1)), return_exceptions=True)
-    for (qid, gene), result in zip(enumerate(g_list, start=1), results):
+    results = await asyncio.gather(*(per_gene_inspect(qid, spec, args, client_async, openai_semaphore, error_genes) for qid, spec in enumerate(g_list, start=1)), return_exceptions=True)
+    for (qid, spec), result in zip(enumerate(g_list, start=1), results):
         if isinstance(result, Exception):
             set_query_id(qid)
             log_exception(
-                logger, f"gene processing failed: {gene}", result)
+                logger, f"gene processing failed: {spec.primary}", result)
     set_query_id(0)
 
     # Write error genes to file

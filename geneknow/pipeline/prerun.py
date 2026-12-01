@@ -16,7 +16,7 @@ from geneknow.processing.retrieval import (
 from geneknow.processing.text import generate_query
 from geneknow.services.gene_lookup import get_gene_aliases
 from geneknow.utils.helpers import (
-    TargetPaperError, get_target_paper, resolve_gene_source,
+    TargetPaperError, get_target_paper, merge_gene_aliases, resolve_gene_source,
     resolve_fulltext_save_dir, validate_project_name,
 )
 
@@ -101,22 +101,26 @@ def _prepare(args):
     return project_dir, local_index, g_list, save_dir
 
 
-async def _aliases(gene: str, args, ncbi_lock) -> list:
-    if not args.auto_alias:
-        return []
-    aliases = await get_gene_aliases(
-        ncbi_lock, gene, args.species, args.max_aliases)
-    return [] if aliases == [""] else aliases
+async def _aliases(gene_spec, args, ncbi_lock) -> list:
+    primary = gene_spec.primary
+    ncbi_aliases = []
+    if getattr(args, "auto_alias", False):
+        ncbi_aliases = await get_gene_aliases(
+            ncbi_lock, primary, args.species, args.max_aliases)
+        if ncbi_aliases == [""]:
+            ncbi_aliases = []
+    return merge_gene_aliases(primary, gene_spec.aliases, ncbi_aliases)
 
 
-async def _prerun_gene_discover(qid, gene, args, search_fun, locks,
+async def _prerun_gene_discover(qid, gene_spec, args, search_fun, locks,
                                 local_index, save_dir):
     """Collect search and retrieval rows for one discover gene."""
+    gene = gene_spec.primary
     set_query_id(qid)
     register_query(qid, gene)
     logger.info("%s", gene)
 
-    secondary = await _aliases(gene, args, locks["ncbi_lock"])
+    secondary = await _aliases(gene_spec, args, locks["ncbi_lock"])
     query = generate_query(gene, secondary, args.context)
     register_query(qid, gene, query)
     logger.info("query: %s", query)
@@ -187,17 +191,17 @@ async def async_prerun_discover(args, locks_dict, search_dispatch):
 
     results = await asyncio.gather(*(
         _prerun_gene_discover(
-            qid, gene, args, search_fun, locks_dict, local_index, save_dir)
-        for qid, gene in enumerate(g_list, start=1)
+            qid, spec, args, search_fun, locks_dict, local_index, save_dir)
+        for qid, spec in enumerate(g_list, start=1)
     ), return_exceptions=True)
 
     rows = []
-    for (qid, gene), result in zip(enumerate(g_list, start=1), results):
+    for (qid, spec), result in zip(enumerate(g_list, start=1), results):
         if isinstance(result, Exception):
             set_query_id(qid)
-            log_exception(logger, f"prerun failed: {gene}", result)
+            log_exception(logger, f"prerun failed: {spec.primary}", result)
             rows.append(_row(
-                "discover", qid, gene, search_status="failed",
+                "discover", qid, spec.primary, search_status="failed",
                 note=f"prerun failed: {result}"))
         else:
             rows.extend(result)
@@ -213,14 +217,15 @@ async def async_prerun_discover(args, locks_dict, search_dispatch):
     return 0
 
 
-async def _prerun_gene_inspect(qid, gene, args, full_text, target_pmid,
+async def _prerun_gene_inspect(qid, gene_spec, args, full_text, target_pmid,
                                target_pmcid, title, locks):
     """Collect retrieval rows for one inspect gene."""
+    gene = gene_spec.primary
     set_query_id(qid)
     register_query(qid, gene)
     logger.info("%s", gene)
 
-    secondary = await _aliases(gene, args, locks["ncbi_lock"])
+    secondary = await _aliases(gene_spec, args, locks["ncbi_lock"])
     paper = {"pmid": target_pmid, "pmcid": target_pmcid, "title": title}
     fields = {
         "search_status": "not_applicable",
@@ -281,10 +286,10 @@ async def async_prerun_inspect(args, locks_dict):
             "pmcid": getattr(args, "pmcid", "") or "",
         }
         rows = [
-            _row("inspect", qid, gene, search_status="not_applicable",
+            _row("inspect", qid, spec.primary, search_status="not_applicable",
                  paper=paper, retrieval_status="paper_resolution_failed",
                  note=str(exc))
-            for qid, gene in enumerate(g_list, start=1)
+            for qid, spec in enumerate(g_list, start=1)
         ]
         try:
             _write_report(project_dir, rows)
@@ -305,18 +310,18 @@ async def async_prerun_inspect(args, locks_dict):
 
     results = await asyncio.gather(*(
         _prerun_gene_inspect(
-            qid, gene, args, full_text, target_pmid, target_pmcid, title,
+            qid, spec, args, full_text, target_pmid, target_pmcid, title,
             locks_dict)
-        for qid, gene in enumerate(g_list, start=1)
+        for qid, spec in enumerate(g_list, start=1)
     ), return_exceptions=True)
 
     rows = []
-    for (qid, gene), result in zip(enumerate(g_list, start=1), results):
+    for (qid, spec), result in zip(enumerate(g_list, start=1), results):
         if isinstance(result, Exception):
             set_query_id(qid)
-            log_exception(logger, f"prerun failed: {gene}", result)
+            log_exception(logger, f"prerun failed: {spec.primary}", result)
             rows.append(_row(
-                "inspect", qid, gene, search_status="not_applicable",
+                "inspect", qid, spec.primary, search_status="not_applicable",
                 retrieval_status="extraction_failed",
                 note=f"prerun failed: {result}"))
         else:

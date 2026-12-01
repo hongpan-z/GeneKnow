@@ -1,4 +1,5 @@
 import re
+from dataclasses import dataclass
 from bs4 import BeautifulSoup
 import lxml
 import csv
@@ -6,6 +7,92 @@ import csv
 from geneknow.core.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class GeneSpec:
+    """A primary gene symbol with optional explicit aliases/synonyms."""
+
+    primary: str
+    aliases: tuple[str, ...] = ()
+
+    def __str__(self) -> str:
+        return self.primary
+
+
+_OUTER_GROUP_RE = re.compile(r"^\s*[\(\[\{]\s*(.*?)\s*[\)\]\}]\s*$", re.S)
+_GENE_SPEC_SEPARATOR_RE = re.compile(r"\s*[:,]\s*")
+
+
+def parse_gene_spec(token: str) -> GeneSpec:
+    """Parse one gene specification into a primary symbol plus aliases.
+
+    Accepted forms:
+        GENE
+        GENE:ALIAS1:ALIAS2      (canonical)
+        GENE,ALIAS1,ALIAS2      (when quoted)
+        (GENE, ALIAS1, ALIAS2)  (when quoted)
+    """
+    if not isinstance(token, str):
+        raise ValueError(
+            f"Gene specification must be a string, got {type(token).__name__}")
+    text = token.strip()
+    outer = _OUTER_GROUP_RE.match(text)
+    if outer:
+        text = outer.group(1)
+    parts = [
+        part.strip().strip("'\"")
+        for part in _GENE_SPEC_SEPARATOR_RE.split(text)
+    ]
+    parts = [part for part in parts if part]
+    if not parts:
+        raise ValueError(f"Empty gene specification: {token!r}")
+
+    primary = parts[0]
+    seen = {primary.casefold()}
+    aliases = []
+    for alias in parts[1:]:
+        key = alias.casefold()
+        if key not in seen:
+            seen.add(key)
+            aliases.append(alias)
+    return GeneSpec(primary=primary, aliases=tuple(aliases))
+
+
+def parse_gene_specs(items) -> list[GeneSpec]:
+    """Normalize strings/GeneSpecs into deduplicated GeneSpecs.
+
+    Duplicate primary symbols are merged and their aliases combined in
+    first-seen order.
+    """
+    specs = []
+    index = {}
+    for item in items:
+        if isinstance(item, GeneSpec):
+            spec = item
+        elif isinstance(item, str):
+            if not item.strip():
+                continue
+            spec = parse_gene_spec(item)
+        else:
+            raise ValueError(f"Unsupported gene specification: {item!r}")
+
+        key = spec.primary.casefold()
+        if key not in index:
+            index[key] = len(specs)
+            specs.append(spec)
+            continue
+
+        existing = specs[index[key]]
+        merged = list(existing.aliases)
+        seen = {existing.primary.casefold()} | {a.casefold() for a in merged}
+        for alias in spec.aliases:
+            alias_key = alias.casefold()
+            if alias_key not in seen:
+                seen.add(alias_key)
+                merged.append(alias)
+        specs[index[key]] = GeneSpec(existing.primary, tuple(merged))
+    return specs
 
 
 def read_in_gene_list(file_path):

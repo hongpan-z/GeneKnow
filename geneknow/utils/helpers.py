@@ -10,7 +10,9 @@ import pandas as pd
 import requests
 
 from geneknow.core.config import CONFIG, CSV_HEADERS
-from geneknow.processing.text import read_in_gene_list, generate_prompt_insert
+from geneknow.processing.text import (
+    GeneSpec, generate_prompt_insert, parse_gene_specs, read_in_gene_list,
+)
 from geneknow.api.europepmc import get_metadata_from_europepmc
 from geneknow.services.gene_lookup import get_gene_aliases
 
@@ -30,8 +32,12 @@ def write_text_utf8(path, text: str) -> None:
     Path(path).write_text(text, encoding="utf-8")
 
 
-def resolve_gene_source(args: argparse.Namespace) -> list:
-    """Resolve gene symbols from -g or -G arguments.
+def resolve_gene_source(args: argparse.Namespace) -> list[GeneSpec]:
+    """Resolve gene specifications from -g or -G arguments.
+
+    Each token may be a bare symbol, ``GENE:ALIAS1:ALIAS2`` (canonical),
+    or a quoted comma/parenthesized group. ``-G`` files use the same
+    per-line grammar.
 
     Priority:
     1. If -g/--genes is provided, use command line genes (print warning if -G also provided)
@@ -42,20 +48,51 @@ def resolve_gene_source(args: argparse.Namespace) -> list:
         args: Parsed arguments with genes and genes_file attributes
 
     Returns:
-        List of gene symbols
+        List of GeneSpec records (primary symbol plus explicit aliases)
     """
     if args.genes is not None and args.genes_file is not None:
         logger.warning(
             "Both -g/--genes and -G/--genes-file are provided, will use -g/--genes.")
-        return args.genes
+        raw_genes = args.genes
     elif args.genes is not None:
-        return args.genes
+        raw_genes = args.genes
     elif args.genes_file is not None:
-        return read_in_gene_list(args.genes_file)
+        raw_genes = read_in_gene_list(args.genes_file)
     else:
         logger.error(
             "At least one of -g/--genes and -G/--genes-file should be provided.")
         exit(1)
+
+    try:
+        specs = parse_gene_specs(raw_genes)
+    except ValueError as exc:
+        logger.error("Invalid gene specification: %s", exc)
+        exit(1)
+
+    if not specs:
+        logger.error("No valid gene symbols were provided.")
+        exit(1)
+    return specs
+
+
+def merge_gene_aliases(primary: str, *alias_lists) -> list[str]:
+    """Merge alias lists, dropping blanks and duplicates of the primary."""
+    seen = {primary.casefold()}
+    merged = []
+    for alias_list in alias_lists:
+        for alias in alias_list or []:
+            if not isinstance(alias, str):
+                continue
+            alias = alias.strip()
+            if not alias:
+                continue
+            key = alias.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(alias)
+    return merged
+
 
 
 def resolve_fulltext_save_dir(args: argparse.Namespace, project_dir: Path):
@@ -261,7 +298,8 @@ async def early_cancel(outdir: Path, gene: str, message: str, report_dict: dict,
 
 async def prepare_gene_context(g_primary_name: str, species: str, auto_alias: bool,
                                ct_all_names: list, ncbi_lock: asyncio.Lock,
-                               client, max_aliases: int = 2) -> dict:
+                               client, max_aliases: int = 2,
+                               extra_aliases=None) -> dict:
     """Fetch gene aliases and generate prompt parameters.
 
     Args:
@@ -271,17 +309,24 @@ async def prepare_gene_context(g_primary_name: str, species: str, auto_alias: bo
         ct_all_names: List of context/cell type names
         ncbi_lock: Lock for NCBI API calls
         client: AsyncOpenAI client
+        max_aliases: Maximum number of NCBI aliases to fetch
+        extra_aliases: Explicit aliases supplied by the caller. These are
+            merged ahead of NCBI aliases and are not subject to max_aliases.
 
     Returns:
         Dictionary with secondary_names, inserts, and prompt_parameters
     """
     # Find gene aliases
-    g_secondary_names = []
+    ncbi_aliases = []
     if auto_alias:
-        g_secondary_names = await get_gene_aliases(
+        ncbi_aliases = await get_gene_aliases(
             ncbi_lock, g_primary_name, species, max_aliases)
-        if g_secondary_names == ['']:
-            g_secondary_names = []
+        if ncbi_aliases == ['']:
+            ncbi_aliases = []
+
+    g_secondary_names = merge_gene_aliases(
+        g_primary_name, extra_aliases or [], ncbi_aliases)
+
 
     # Generate prompt inserts
     inserts = generate_prompt_insert(
